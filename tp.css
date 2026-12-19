@@ -1,0 +1,23 @@
+#tpBar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:5px 10px;background:#e5eddf;border-bottom:1px solid #c9dacd;font-size:13px;flex:none}
+#tpBar select{flex:1;min-width:130px;max-width:100%;font-size:12px;min-height:34px;padding:4px}
+#tpBar button{font-size:12px;min-height:34px;padding:4px 7px;white-space:nowrap}
+#tpBar button.tpReady{background:#d5e9d5;color:#164b35}
+#tpDialog{width:min(94vw,640px);max-height:94dvh;padding:15px;color:#123f31;background:#fffdf7;border:0;border-radius:14px;overflow:auto;box-sizing:border-box}
+#tpDialog::backdrop{background:#15382bbb}
+#tpDialog h2{font-size:19px;margin:0}#tpDialog h3{font-size:16px;margin:12px 0 5px}
+#tpDialog input,#tpDialog select,#tpDialog button{font:600 14px system-ui;box-sizing:border-box;min-height:40px;padding:7px 10px;border:1px solid #c7d8ce;border-radius:8px;background:white;color:#164b35}
+#tpDialog input,#tpDialog select{width:100%;min-width:0}
+#tpDialog button{cursor:pointer}#tpDialog button.tpPrimary{background:#15543e;color:white}
+#tpDialog label{display:block;margin:6px 0;font-size:14px}
+#tpDialog p{font-size:14px;line-height:1.5;margin:6px 0}
+#tpDialog .tpClose{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #dce5da;padding-bottom:8px}
+#tpDialog .tpActions{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}
+#tpDialog .tpBlock{background:#e7eee3;border-radius:9px;padding:10px;margin:8px 0}
+#tpDialog .tpError{color:#a33b24;font-weight:600}
+#tpDialog .tpTable{width:100%;border-collapse:collapse;font-size:13px}
+#tpDialog .tpTable td,#tpDialog .tpTable th{border-bottom:1px solid #d9e5d8;padding:5px 3px;text-align:center}
+#tpDialog .tpRecord{display:block;width:100%;text-align:left;margin:6px 0;white-space:normal}
+#tpDialog .tpRow{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:5px 0}
+#tpSaveRound{width:100%;background:#15543e;color:white;font-weight:700;margin:5px 0}
+#tpMembersButton{width:100%;margin:5px 0}
+@media(max-width:430px){#tpBar{padding:4px 6px;gap:4px}#tpBar select{width:100%;flex:1 1 100%;max-width:none}#tpBar button{flex:1}}
