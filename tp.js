@@ -27,7 +27,7 @@ function act(id,fn){by(id)?.addEventListener('click',async()=>{const b=by(id);b.
 function go(c){if(!paths[c])return;location.href=new URL(paths[c],base).href}
 function memberLabel(){return me?.name||'로그인'}
 function loginPage(){
- show('회원 로그인','<p>초대받은 이메일 주소로 인증합니다. 로그인 후 다른 회원과 스코어를 공유할 수 있습니다.</p><label>이메일<input id="tpEmail" type="email" autocomplete="email"></label><div class="tpActions"><button class="tpPrimary" id="tpSend">인증 이메일 받기</button></div><label>인증번호 (이메일에 코드가 있는 경우)<input id="tpCode" autocomplete="one-time-code" inputmode="numeric"></label><button id="tpVerify">인증 완료</button><p>메일에 링크가 있으면 링크를 누르세요. 초기 발송 설정에 따라 허용된 이메일만 받을 수 있습니다.</p>');
+ show('회원 로그인','<p>초대받은 이메일 주소로 인증합니다. 로그인 후 승인된 1촌과 동반 스코어를 작성할 수 있습니다.</p><label>이메일<input id="tpEmail" type="email" autocomplete="email"></label><div class="tpActions"><button class="tpPrimary" id="tpSend">인증 이메일 받기</button></div><label>인증번호 (이메일에 코드가 있는 경우)<input id="tpCode" autocomplete="one-time-code" inputmode="numeric"></label><button id="tpVerify">인증 완료</button><p>메일에 링크가 있으면 링크를 누르세요. 초기 발송 설정에 따라 허용된 이메일만 받을 수 있습니다.</p>');
  act('tpSend',async()=>{const email=by('tpEmail').value.trim();if(!email.includes('@'))throw Error('이메일을 확인하세요.');
   const redirect=new URL('index.html',base).href;
   await request('/auth/v1/otp?redirect_to='+encodeURIComponent(redirect),{email,create_user:true});note('인증 이메일을 요청했습니다. 메일함에서 링크 또는 인증번호를 확인하세요.');});
@@ -51,25 +51,66 @@ async function callback(){
 }
 function account(){
  if(!uid()){loginPage();return}
- show('내 계정','<div class="tpBlock"><strong>'+esc(me?.name||session.user.email)+'</strong><p>'+esc(session.user.email)+'</p><p>'+esc(me?.role==='admin'?'관리자':'회원')+'</p></div><label>표시 이름<input id="tpName" maxlength="60" value="'+esc(me?.name||'')+'"></label><div class="tpActions"><button id="tpRename">이름 저장</button><button id="tpCloudIn">서버 비거리 불러오기</button><button id="tpCloudOut">현재 비거리 저장</button></div><div class="tpActions"><button id="tpLogout">로그아웃</button>'+(me?.role==='admin'?'<button id="tpAdmin">회원 관리</button>':'')+'</div><p>회원은 참여한 공동 기록을 볼 수 있으며, 관리자에게는 전체 기록 조회 권한이 있습니다.</p>');
+ show('내 계정','<div class="tpBlock"><strong>'+esc(me?.name||session.user.email)+'</strong><p>'+esc(session.user.email)+'</p><p>'+esc(me?.role==='admin'?'관리자':'회원')+'</p></div><label>표시 이름<input id="tpName" maxlength="60" value="'+esc(me?.name||'')+'"></label><div class="tpActions"><button id="tpRename">이름 저장</button><button id="tpCloudIn">서버 비거리 불러오기</button><button id="tpCloudOut">현재 비거리 저장</button></div><div class="tpActions"><button id="tpFriendsAccount">나의 1촌</button><button id="tpLogout">로그아웃</button>'+(me?.role==='admin'?'<button id="tpAdmin">회원 관리</button>':'')+'</div><p>참여하고 승인한 공동 기록만 볼 수 있습니다. 회원 관리 권한만으로는 다른 사람의 개인 기록을 조회할 수 없습니다.</p>');
  act('tpRename',async()=>{await rpc('rename_self',{name:by('tpName').value.trim()});me=await rpc('me');put('tp.me.v2',me);note('저장했습니다.');by('tpAccount').textContent=memberLabel()});
  act('tpCloudOut',async()=>{await rpc('save_settings',{course,values:adapter.clubs()});note('현재 코스 비거리를 계정에 저장했습니다.')});
  act('tpCloudIn',async()=>{const s=await rpc('get_settings');if(!s[course])return note('이 코스의 서버 설정이 없습니다.');if(confirm('현재 기기의 비거리 설정을 서버 설정으로 변경할까요?')){adapter.applyClubs(s[course]);note('불러왔습니다.')}});
  act('tpLogout',async()=>{if(!confirm('로그아웃할까요? 이 기기에 저장된 개인 기록은 계정별로 유지됩니다.'))return;try{await request('/auth/v1/logout',{},true)}catch{}del('tp.session.v2');del('tp.me.v2');location.reload()});
- act('tpAdmin',admin);
+ act('tpAdmin',admin);act('tpFriendsAccount',()=>friends());
 }
 async function admin(){
  const members=await rpc('admin_members');
- show('회원 관리','<label>회원 이름<input id="tpInviteName" maxlength="60"></label><label>초대할 이메일<input id="tpInviteEmail" type="email"></label><button class="tpPrimary" id="tpInvite">초대 명단에 추가</button><p>명단 등록 후 회원에게 앱 주소를 알려주세요. 이메일 인증을 완료하면 개인 기록을 이용할 수 있습니다.</p><h3>등록된 회원</h3>'+members.map((m,i)=>'<div class="tpBlock"><div class="tpRow"><strong>'+esc(m.name)+'</strong><span>'+esc(m.role==='admin'?'관리자':m.active?(m.id?'가입 완료':'가입 대기'):'정지')+'</span></div><p>'+esc(m.email)+'</p>'+(m.role!=='admin'?'<button id="tpMember'+i+'">'+(m.active?'계정 정지':'계정 활성화')+'</button>':'')+'</div>').join(''));
- act('tpInvite',async()=>{await rpc('admin_invite',{email:by('tpInviteEmail').value.trim(),name:by('tpInviteName').value.trim()});await admin();note('초대 명단 등록 완료 (자동 이메일은 발송하지 않음).')});
+ show('회원 관리','<label>회원 이름<input id="tpInviteName" maxlength="60"></label><label>초대할 이메일<input id="tpInviteEmail" type="email"></label><button class="tpPrimary" id="tpInvite">초대 보내기</button><p>초대 이메일 발송을 요청합니다. 이메일 인증을 완료하면 개인 기록을 이용할 수 있습니다.</p><h3>등록된 회원</h3>'+members.map((m,i)=>'<div class="tpBlock"><div class="tpRow"><strong>'+esc(m.name)+'</strong><span>'+esc(m.role==='admin'?'관리자':m.active?(m.id?'가입 완료':'가입 대기'):'정지')+'</span></div><p>'+esc(m.email)+'</p>'+(m.role!=='admin'?'<button id="tpMember'+i+'">'+(m.active?'계정 정지':'계정 활성화')+'</button>':'')+'</div>').join(''));
+ act('tpInvite',async()=>{await rpc('admin_invite',{email:by('tpInviteEmail').value.trim(),name:by('tpInviteName').value.trim()});await admin();note('초대 명단 등록 완료 · '+await mailFlush())});
  members.forEach((m,i)=>{if(m.role!=='admin')act('tpMember'+i,async()=>{if(confirm(m.name+' 회원을 '+(m.active?'정지':'활성화')+'할까요?')){await rpc('admin_status',{email:m.email,active:!m.active});await admin()}})});
 }
-async function roster(){try{const r=await rpc('roster');put(key('tp.roster'),r);return r}catch{return get(key('tp.roster'),[])}}
+const friendshipLabel=(state,requester)=>({accepted:'1촌',pending:requester===uid()?'신청 보냄':'받은 신청',rejected:'거절됨',cancelled:'신청 취소',removed:'관계 해제'})[state]||'미연결';
+const approvalLabel=a=>({approved:'확정',pending:'승인 대기',correction:'수정 요청',rejected:'거절'})[a]||'확정';
+async function mailFlush(){
+ try{const r=await request('/functions/v1/tp-golf-mail',{},true);return r.configured?(r.failed?'메일 일부 발송 실패 · 다시 시도할 수 있습니다.':r.sent?'이메일 알림 발송 완료.':'대기 중인 새 알림이 없습니다. (발송 완료 또는 재시도 대기)'):'이메일 발송 설정 대기 · 앱에서 신청을 확인할 수 있습니다.'}
+ catch{return '이메일 발송 확인 실패 · 앱에서 신청을 확인할 수 있습니다.'}
+}
+async function roster(){
+ try{const r=await rpc('roster');put(key('tp.friends.roster.v3'),r);return r}
+ catch(e){if(navigator.onLine)throw e;return get(key('tp.friends.roster.v3'),[])}
+}
+function ensureSelf(){
+ if(!me||!uid()||!adapter)return;
+ const r=adapter.round(),first=r.players[0];if(!first||first.user_id===uid()&&first.name===me.name)return;
+ const ids=r.players.map((p,i)=>i===0?uid():p.user_id===uid()?null:p.user_id||null);
+ adapter.setMembers(ids,[{id:uid(),name:me.name},...r.players.filter(p=>p.user_id&&p.user_id!==uid()).map(p=>({id:p.user_id,name:p.name}))]);
+}
+async function friends(query=''){
+ if(!uid()){loginPage();return}
+ if(!navigator.onLine){show('나의 1촌','<p>1촌 검색·신청·승인은 온라인 연결이 필요합니다. 오프라인에서는 마지막으로 확인한 1촌만 동반자로 선택할 수 있습니다.</p>');return}
+ show('나의 1촌','<p>1촌 정보를 불러오는 중입니다.</p>');
+ try{
+  const list=await rpc('friend_list'),matches=query?await rpc('members_search',{query}):[];
+  const incoming=list.filter(m=>m.state==='pending'&&m.requester!==uid()),outgoing=list.filter(m=>m.state==='pending'&&m.requester===uid()),connected=list.filter(m=>m.state==='accepted');
+  const render=(m,i,group,actions)=>'<div class="tpBlock"><strong>'+esc(m.name)+'</strong> <small>'+esc(friendshipLabel(m.state,m.requester))+'</small><p class="tpEmailText">'+esc(m.email)+'</p><div class="tpActions">'+actions.map(([a,l])=>'<button id="tpF'+group+i+a+'" '+(a==='friend_accept'||a==='friend_request'?'class="tpPrimary"':'')+'>'+l+'</button>').join('')+'</div></div>';
+  const block=(label,items,group,actions)=>'<h3>'+label+' ('+items.length+')</h3>'+(items.length?items.map((m,i)=>render(m,i,group,actions(m))).join(''):'<p>없습니다.</p>');
+  const searchActions=m=>m.state==='accepted'||m.state==='pending'?[]:[['friend_request','1촌 신청']];
+  show('나의 1촌','<form id="tpSearchForm"><label>회원 이름 또는 이메일<input id="tpSearch" placeholder="두 글자 이상" maxlength="100" value="'+esc(query)+'"></label><button class="tpPrimary" type="submit">회원 검색</button></form><p>동명이인은 이메일로 확인하세요. 상대가 승인한 후에만 스코어를 함께 입력할 수 있습니다.</p>'+ (query?block('검색 결과',matches,'s',searchActions):'')+block('받은 신청',incoming,'i',()=>[['friend_accept','승인'],['friend_reject','거절']])+block('보낸 신청',outgoing,'o',()=>[['friend_cancel','신청 취소']])+block('나의 1촌',connected,'c',()=>[['friend_remove','1촌 해제']])+'<button id="tpMailRetry">이메일 알림 다시 확인</button>');
+  by('tpSearchForm').onsubmit=e=>{e.preventDefault();const q=by('tpSearch').value.trim();if(q.length<2)return note('두 글자 이상 입력하세요.',true);friends(q)};
+  for(const [items,g,actions] of [[matches,'s',searchActions],[incoming,'i',()=>[['friend_accept','승인'],['friend_reject','거절']]],[outgoing,'o',()=>[['friend_cancel','신청 취소']]],[connected,'c',()=>[['friend_remove','1촌 해제']]]]){
+   items.forEach((m,i)=>actions(m).forEach(([a,l])=>act('tpF'+g+i+a,async()=>{
+    if(!confirm(m.name+'님 · '+l+'할까요?'))return;
+    await rpc(a,{id:m.id});await roster();await friends(query);
+    if(a==='friend_request')note('1촌 신청 완료 · '+await mailFlush());else note(l+' 완료');
+   })))
+  }
+  act('tpMailRetry',async()=>note(await mailFlush()));
+ }catch(e){note(fail(e),true)}
+}
 async function chooseMembers(){
  if(!uid()){loginPage();return}
- const r=await roster(),round=adapter.round();
- show('동반자 연결', '<p>가입 회원을 선택하면 완료된 카드는 해당 회원의 기록에 연결됩니다. 이름만 입력된 선수는 게스트입니다.</p>'+round.players.map((p,i)=>'<label>'+esc(p.name)+'<select id="tpPlayer'+i+'"><option value="">게스트 (미연결)</option>'+r.map(m=>'<option value="'+esc(m.id)+'" '+(p.user_id===m.id?'selected':'')+'>'+esc(m.name)+(m.id===uid()?' (나)':'')+'</option>').join('')+'</select></label>').join('')+'<button class="tpPrimary" id="tpMemberSave">선택 저장</button>');
- act('tpMemberSave',async()=>{const ids=round.players.map((p,i)=>by('tpPlayer'+i).value||null),selected=ids.filter(Boolean);if(new Set(selected).size!==selected.length)throw Error('같은 회원을 두 번 선택할 수 없습니다.');adapter.setMembers(ids,r);dialog.close()})
+ ensureSelf();
+ let r;try{r=await roster()}catch(e){show('동반자 연결','<p>1촌 목록을 불러오지 못했습니다.</p>');note(fail(e),true);return}
+ const round=adapter.round(),self={id:uid(),name:me?.name||session.user.email};
+ if(!r.some(m=>m.id===uid()))r=[self,...r];
+ const eligible=r.filter(m=>m.id!==uid());
+ show('동반자 연결','<p>선수 1은 내 계정입니다. 나머지는 승인된 1촌 또는 이름만 입력하는 게스트로 선택하세요.'+(!navigator.onLine?' 오프라인 목록입니다. 서버 저장 시 관계를 다시 확인합니다.':'')+'</p><label>선수 1 · '+esc(self.name)+' (나)</label>'+round.players.slice(1).map((p,j)=>{const i=j+1;return '<label>선수 '+(i+1)+' · '+esc(p.name)+'<select id="tpPlayer'+i+'"><option value="">게스트 (미연결)</option>'+eligible.map(m=>'<option value="'+esc(m.id)+'" '+(p.user_id===m.id?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></label>'}).join('')+'<div class="tpActions"><button class="tpPrimary" id="tpMemberSave">선택 저장</button><button id="tpOpenFriends">1촌 관리</button></div>');
+ act('tpOpenFriends',()=>friends());act('tpMemberSave',async()=>{const ids=round.players.map((p,i)=>i===0?uid():by('tpPlayer'+i).value||null),selected=ids.filter(Boolean);if(new Set(selected).size!==selected.length)throw Error('같은 회원을 두 번 선택할 수 없습니다.');adapter.setMembers(ids,r);dialog.close()})
 }
 function outbox(){return get(key('tp.pending'),[])}
 async function flush(){
@@ -78,26 +119,47 @@ async function flush(){
 }
 async function saveRound(){
  if(!uid()){loginPage();return}
- const r=adapter.round();
+ ensureSelf();const r=adapter.round();
  if(!r.players.length||r.players.some(p=>p.scores.length!==18||p.scores.some(s=>!Number.isInteger(s)||s<1||s>99)))return show('라운딩 저장','<p>모든 참여 선수의 18홀 타수를 입력한 후 저장하세요.</p>');
- show('라운딩 기록 저장','<p>'+esc(names[course])+' · '+esc(r.date)+'</p>'+r.players.map(p=>'<div class="tpBlock"><strong>'+esc(p.name)+'</strong> · '+p.scores.reduce((a,b)=>a+b,0)+'타<br><small>'+(p.user_id?'회원 연결됨':'게스트 기록 (나중에 연결 가능)')+'</small></div>').join('')+'<p>참여 회원과 관리자가 이 공동 기록을 볼 수 있습니다. 저장 후에는 새 라운딩을 시작하기 전 중복 제출이 방지됩니다.</p><button id="tpCommit" class="tpPrimary">확정 및 저장</button>');
- act('tpCommit',async()=>{const data=adapter.archive();if(get(key('tp.synced'),[]).includes(data.id))return note('이미 서버에 저장된 라운딩입니다.');const pending=outbox(),old=pending.find(x=>x.id===data.id);if(old&&JSON.stringify(old)!==JSON.stringify(data))throw Error('저장 대기 중인 기록은 변경할 수 없습니다. 먼저 동기화하세요.');if(!old)put(key('tp.pending'),[...pending,data]);const err=await flush();note(outbox().some(x=>x.id===data.id)?'기기에 안전하게 저장했습니다. 온라인 시 다시 전송합니다.'+(err?' ('+err+')':''):'서버 저장 완료 · 참여 회원의 기록에 반영되었습니다.');})
+ show('라운딩 기록 저장','<p>'+esc(names[course])+' · '+esc(r.date)+'</p>'+r.players.map(p=>'<div class="tpBlock"><strong>'+esc(p.name)+'</strong> · '+p.scores.reduce((a,b)=>a+b,0)+'타<br><small>'+(p.user_id===uid()?'내 기록':p.user_id?'1촌 · 본인 승인 필요':'게스트 기록')+'</small></div>').join('')+'<p>동반 회원은 자기 스코어를 승인해야 개인 기록에 반영됩니다. 저장 후에는 새 라운딩을 시작하기 전 중복 제출이 방지됩니다.</p><button id="tpCommit" class="tpPrimary">확정 및 저장</button>');
+ act('tpCommit',async()=>{const data=adapter.archive();if(get(key('tp.synced'),[]).includes(data.id))return note('이미 서버에 저장된 라운딩입니다.');const pending=outbox(),old=pending.find(x=>x.id===data.id);if(old&&JSON.stringify(old)!==JSON.stringify(data))throw Error('저장 대기 중인 기록은 변경할 수 없습니다. 먼저 동기화하세요.');if(!old)put(key('tp.pending'),[...pending,data]);const err=await flush();note(outbox().some(x=>x.id===data.id)?'기기에 안전하게 저장했습니다. 온라인 시 다시 전송합니다.'+(err?' ('+err+')':''):'서버 저장 완료 · 동반 회원에게 승인 대기 기록이 등록되었습니다.');})
 }
-let historyOffset=0,historyMine=true;
-async function historyPage(offset=0,mine=true){
+let historyOffset=0,historyMine=true,historyPending=false;
+async function historyPage(offset=0,mine=true,pending=false){
  if(!uid()){loginPage();return}
- historyOffset=offset;historyMine=mine;
+ historyOffset=offset;historyMine=mine;historyPending=pending;
  show('플레이 기록','<p>서버 기록을 불러오는 중입니다. 저장 대기 '+outbox().length+'건</p>');
  const err=await flush();if(!navigator.onLine){note('과거 기록을 조회하려면 인터넷 연결이 필요합니다. 저장 대기 '+outbox().length+'건',true);return}
- try{const rows=await rpc('history',{mine,offset});show('플레이 기록','<div class="tpActions"><button id="tpMine" '+(mine?'class="tpPrimary"':'')+'>나의 기록</button><button id="tpShared" '+(!mine?'class="tpPrimary"':'')+'>'+(me?.role==='admin'?'전체 기록':'공동 기록')+'</button><button id="tpRetry">동기화 ('+outbox().length+')</button></div>'+ (rows.length?rows.map((r,i)=>{const p=r.players.find(p=>p.user_id===uid());return '<button class="tpRecord" id="tpHistory'+i+'"><strong>'+esc(r.played_on)+' · '+esc(r.course_name)+'</strong><br>'+ (p?'내 스코어 '+p.scores.reduce((a,b)=>a+b,0)+'타':esc(r.players.map(p=>p.name).join(' · ')))+' · '+r.players.length+'명</button>'}).join(''):'<p>저장된 기록이 없습니다.</p>')+'<div class="tpActions">'+(offset?'<button id="tpBackHist">이전 기록</button>':'')+(rows.length===100?'<button id="tpMoreHist">다음 기록</button>':'')+'</div>');
+ try{
+  const rows=await rpc(pending?'pending_rounds':'history',{mine,offset});
+  show('플레이 기록','<div class="tpActions"><button id="tpMine" '+(!pending&&mine?'class="tpPrimary"':'')+'>나의 기록</button><button id="tpShared" '+(!pending&&!mine?'class="tpPrimary"':'')+'>공동 기록</button><button id="tpPending" '+(pending?'class="tpPrimary"':'')+'>승인 / 수정</button><button id="tpRetry">동기화 ('+outbox().length+')</button></div>'+ (rows.length?rows.map((r,i)=>{const p=r.players.find(p=>p.user_id===uid());const unresolved=r.players.filter(p=>p.approval!=='approved');return '<button class="tpRecord" id="tpHistory'+i+'"><strong>'+esc(r.played_on)+' · '+esc(r.course_name)+'</strong><br>'+ (p?'내 스코어 '+p.scores.reduce((a,b)=>a+b,0)+'타 · '+approvalLabel(p.approval):esc(r.players.map(p=>p.name).join(' · ')))+(unresolved.length?' · '+unresolved.length+'명 미확정':'')+'</button>'}).join(''):'<p>해당 기록이 없습니다.</p>')+'<div class="tpActions">'+(offset?'<button id="tpBackHist">이전 기록</button>':'')+(rows.length===100?'<button id="tpMoreHist">다음 기록</button>':'')+'</div>'+ (err&&outbox().length?'<button id="tpQueue">저장 대기 기록 관리</button>':''));
   if(err)note('저장 대기 '+outbox().length+'건: '+err,true);
-  act('tpMine',()=>historyPage(0,true));act('tpShared',()=>historyPage(0,false));act('tpRetry',()=>historyPage(offset,mine));act('tpBackHist',()=>historyPage(Math.max(0,offset-100),mine));act('tpMoreHist',()=>historyPage(offset+100,mine));rows.forEach((r,i)=>act('tpHistory'+i,()=>detail(r)));
+  act('tpMine',()=>historyPage(0,true));act('tpShared',()=>historyPage(0,false));act('tpPending',()=>historyPage(0,true,true));act('tpRetry',()=>historyPage(offset,mine,pending));act('tpBackHist',()=>historyPage(Math.max(0,offset-100),mine,pending));act('tpMoreHist',()=>historyPage(offset+100,mine,pending));act('tpQueue',queuePage);rows.forEach((r,i)=>act('tpHistory'+i,()=>detail(r)));
  }catch(e){note('온라인 인증 및 연결을 확인하세요: '+fail(e),true)}
 }
+async function queuePage(){
+ const records=outbox(),r=await roster(),allowed=new Set(r.map(x=>x.id));
+ show('저장 대기 기록',records.map((item,i)=>'<div class="tpBlock"><strong>'+esc(item.date)+' · '+esc(names[item.course])+'</strong><p>'+esc(item.players.map(p=>p.name).join(' · '))+'</p>'+(item.players.some(p=>p.user_id&&!allowed.has(p.user_id))?'<button id="tpQueueFix'+i+'">해제된 1촌을 게스트로 변경</button>':'')+'</div>').join('')+'<button id="tpQBack">기록 목록</button>');
+ records.forEach((item,i)=>act('tpQueueFix'+i,async()=>{
+  if(!confirm('해제된 1촌은 게스트로 저장됩니다. 원래 타수와 이름은 유지됩니다. 변경할까요?'))return;
+  const data=structuredClone(item);data.players.forEach((p,j)=>{if(j>0&&p.user_id&&!allowed.has(p.user_id))p.user_id=null});
+  put(key('tp.pending'),outbox().map(p=>p.id===item.id?data:p));await historyPage(0,true);
+ }));
+ act('tpQBack',()=>historyPage());
+}
 async function detail(r){
- const guest=r.players.filter(p=>!p.user_id),all=me?.role==='admin'&&guest.length?await roster():[];
- show('공동 스코어카드','<p>'+esc(r.course_name)+' · '+esc(r.played_on)+'</p><table class="tpTable"><thead><tr><th>홀</th>'+r.players.map(p=>'<th>'+esc(p.name)+'<br>'+esc(p.tee)+'</th>').join('')+'</tr></thead><tbody>'+Array.from({length:18},(_,i)=>'<tr><td>'+ (i+1)+'</td>'+r.players.map(p=>'<td>'+p.scores[i]+' ('+(p.scores[i]-p.pars[i]>0?'+':'')+(p.scores[i]-p.pars[i])+')</td>').join('')+'</tr>').join('')+'<tr><th>합계</th>'+r.players.map(p=>'<th>'+p.scores.reduce((a,b)=>a+b,0)+'</th>').join('')+'</tr></tbody></table>'+ (all.length?'<h3>게스트 기록 회원 연결</h3>'+guest.map(p=>'<label>'+esc(p.name)+'<select id="tpLink'+p.slot+'"><option value="">회원 선택</option>'+all.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join('')+'</select></label><button id="tpLinkBtn'+p.slot+'">기록 연결</button>').join(''):'')+'<div class="tpActions"><button id="tpHistReturn">목록</button></div>');
- act('tpHistReturn',()=>historyPage(historyOffset,historyMine));guest.forEach(p=>act('tpLinkBtn'+p.slot,async()=>{const id=by('tpLink'+p.slot).value;if(!id)throw Error('회원을 선택하세요.');if(confirm('이 게스트의 완성된 스코어를 선택 회원에게 연결할까요?')){await rpc('admin_link',{round_id:r.id,slot:p.slot,user_id:id});await historyPage(historyOffset,historyMine)}}))
+ const mine=r.players.find(p=>p.user_id===uid()),owner=r.owner_id===uid();
+ show('공동 스코어카드','<p>'+esc(r.course_name)+' · '+esc(r.played_on)+'</p><table class="tpTable"><thead><tr><th>홀</th>'+r.players.map(p=>'<th>'+esc(p.name)+'<br>'+esc(p.tee)+'<br><small>'+approvalLabel(p.approval)+'</small></th>').join('')+'</tr></thead><tbody>'+Array.from({length:18},(_,i)=>'<tr><td>'+ (i+1)+'</td>'+r.players.map(p=>'<td>'+p.scores[i]+' ('+(p.scores[i]-p.pars[i]>0?'+':'')+(p.scores[i]-p.pars[i])+')</td>').join('')+'</tr>').join('')+'<tr><th>합계</th>'+r.players.map(p=>'<th>'+p.scores.reduce((a,b)=>a+b,0)+'</th>').join('')+'</tr></tbody></table>'+
+ (mine?.approval==='pending'?'<p>내 타수를 확인하세요. 승인하기 전에는 내 개인 기록으로 반영되지 않습니다.</p><div class="tpActions"><button id="tpApprove" class="tpPrimary">내 스코어 승인</button><button id="tpCorrection">수정 요청</button><button id="tpReject">거절</button></div>':'')+
+ r.players.filter(p=>p.feedback&&(owner||p.user_id===uid())).map(p=>'<div class="tpBlock"><strong>'+esc(p.name)+' · 수정 요청</strong><p>'+esc(p.feedback)+'</p>'+(owner?'<button id="tpRevise'+p.slot+'">타수 수정</button>':'')+'</div>').join('')+
+ '<div class="tpActions"><button id="tpHistReturn">목록</button></div>');
+ const back=()=>historyPage(historyOffset,historyMine,historyPending);
+ act('tpHistReturn',back);act('tpApprove',async()=>{if(confirm('내 스코어를 확정할까요? 승인한 기록은 공동 기록에 반영됩니다.')){await rpc('round_approve',{round_id:r.id});await historyPage();note('승인 완료')}});act('tpReject',async()=>{if(confirm('이 스코어를 거절할까요? 개인 기록에 반영되지 않습니다.')){await rpc('round_reject',{round_id:r.id});await back()}});act('tpCorrection',async()=>{const message=prompt('작성자에게 전달할 수정 내용 (최대 300자)');if(message===null)return;if(!message.trim()||message.length>300)throw Error('수정 내용을 1~300자로 입력하세요.');await rpc('round_correction',{round_id:r.id,message});await back()});
+ if(owner)r.players.filter(p=>p.approval==='correction').forEach(p=>act('tpRevise'+p.slot,()=>revise(r,p)));
+}
+function revise(r,p){
+ show('스코어 수정 · '+p.name,'<p>'+esc(p.feedback)+'</p><div class="tpScoreGrid">'+p.scores.map((n,i)=>'<label>'+ (i+1)+'홀<input type="number" min="1" max="99" inputmode="numeric" id="tpRev'+i+'" value="'+n+'"></label>').join('')+'</div><div class="tpActions"><button id="tpRevSave" class="tpPrimary">수정 후 재승인 요청</button><button id="tpRevBack">취소</button></div>');
+ act('tpRevBack',()=>detail(r));act('tpRevSave',async()=>{const scores=Array.from({length:18},(_,i)=>Number(by('tpRev'+i).value));if(scores.some(n=>!Number.isInteger(n)||n<1||n>99))throw Error('각 홀에 1~99의 정수 타수를 입력하세요.');await rpc('round_revise',{round_id:r.id,slot:p.slot,scores});await historyPage(0,true,true);note('수정한 스코어를 재승인 요청했습니다.')});
 }
 async function swCall(data,onProgress){const reg=await navigator.serviceWorker.register(new URL('sw.js',base),{scope:base.pathname,updateViaCache:'none'});const pending=reg.installing||reg.waiting;if(pending&&pending.state!=='activated'){await new Promise(resolve=>{const done=()=>{if(['activated','redundant'].includes(pending.state))resolve()};pending.addEventListener('statechange',done);setTimeout(resolve,15000);done()})}const ready=await navigator.serviceWorker.ready;
  const worker=reg.active||ready.active;if(!worker)throw Error('서비스 워커가 아직 준비되지 않았습니다.');
@@ -110,14 +172,15 @@ async function offline(){
 }
 function mount(a){
  adapter=a;
- const bar=document.createElement('div');bar.id='tpBar';bar.innerHTML='<select id="tpCourse" aria-label="코스 선택">'+Object.entries(names).map(([id,name])=>'<option value="'+id+'" '+(course===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select><button id="tpAccount">'+esc(memberLabel())+'</button><button id="tpHistory">기록</button><button id="tpOffline">오프라인 저장</button>';
- document.querySelector('header').after(bar);offlineBtn=by('tpOffline');by('tpCourse').onchange=e=>go(e.target.value);by('tpAccount').onclick=account;by('tpHistory').onclick=()=>historyPage();offlineBtn.onclick=offline;
+ const bar=document.createElement('div');bar.id='tpBar';bar.innerHTML='<select id="tpCourse" aria-label="코스 선택">'+Object.entries(names).map(([id,name])=>'<option value="'+id+'" '+(course===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select><button id="tpAccount">'+esc(memberLabel())+'</button><button id="tpFriends">1촌</button><button id="tpHistory">기록</button><button id="tpOffline">오프라인 저장</button>';
+ document.querySelector('header').after(bar);offlineBtn=by('tpOffline');by('tpCourse').onchange=e=>go(e.target.value);by('tpAccount').onclick=account;by('tpFriends').onclick=()=>friends();by('tpHistory').onclick=()=>historyPage();offlineBtn.onclick=offline;
  dialog=document.createElement('dialog');dialog.id='tpDialog';dialog.innerHTML='<div class="tpClose"><h2 id="tpTitle"></h2><button id="tpClose">닫기</button></div><div id="tpMessage" role="status"></div><div id="tpBody"></div>';document.body.appendChild(dialog);title=by('tpTitle');status=by('tpMessage');body=by('tpBody');by('tpClose').onclick=()=>dialog.close();
  window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e});window.addEventListener('online',()=>{flush();offlineStatus()});offlineStatus();
- if(uid()){rpc('me').then(m=>{me=m;put('tp.me.v2',m);by('tpAccount').textContent=memberLabel();return roster()}).then(flush).catch(()=>{});}
+ if(uid()){del(key('tp.roster'));rpc('me').then(m=>{me=m;put('tp.me.v2',m);by('tpAccount').textContent=memberLabel();if(by('card')?.open)ensureSelf();return roster()}).then(flush).catch(()=>{});}
+ if(new URLSearchParams(location.search).has('friends'))friends();
  callback();
 }
-function cardButtons(){const c=by('card');if(!c||by('tpSaveRound'))return;const b=document.createElement('button');b.id='tpSaveRound';b.textContent='18홀 완료 · 기록 저장';b.onclick=saveRound;const m=document.createElement('button');m.id='tpMembersButton';m.textContent='등록 회원 / 동반자 연결';m.onclick=chooseMembers;const target=by('exports');target.before(m,b)}
+function cardButtons(){const c=by('card');if(!c||by('tpSaveRound'))return;const b=document.createElement('button');b.id='tpSaveRound';b.textContent='18홀 완료 · 기록 저장';b.onclick=saveRound;const m=document.createElement('button');m.id='tpMembersButton';m.textContent='1촌 / 동반자 연결';m.onclick=chooseMembers;const target=by('exports');target.before(m,b)}
 function syncClubs(){if(uid()&&adapter)rpc('save_settings',{course,values:adapter.clubs()}).catch(()=>{})}
-return {key,mount,cardButtons,saveRound,syncClubs,course};
+return {key,mount,cardButtons,saveRound,syncClubs,course,ensureSelf,isSelf:i=>i===0&&!!uid()&&!!me};
 })();
