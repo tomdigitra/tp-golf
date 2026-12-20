@@ -35,7 +35,7 @@ Deno.serve(async (req: Request) => {
    };
    const items=await rpc("tp_golf_mail_claim",{p_uid:user.id});
    let sent=0,failed=0;
-   const app="https://tp-golf-v2.nutmegmaple131072.chatgpt.site/";
+   const app="https://tomdigitra.github.io/tp-golf/";
    for(const item of items||[]){
      const isFriend=item.kind==="friend";
      const subject=isFriend?"[TP 코스가이드] 새로운 1촌 신청":"[TP 코스가이드] 회원 초대";
