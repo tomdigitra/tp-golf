@@ -1,7 +1,7 @@
 /* TP shared course, offline and membership controller. No privileged key in browser. */
 window.TP=(()=>{
 'use strict';
-const cfg=window.TP_CONFIG,course=document.documentElement.dataset.course||'royal-west',names={'royal-west':'Royal Melbourne · West','st-andrews-beach':'St Andrews Beach'},base=new URL(course==='royal-west'?'./':'../',location.href),paths={'royal-west':'index.html','st-andrews-beach':'sab/index.html'};
+const cfg=window.TP_CONFIG,course=document.documentElement.dataset.course||'royal-west',names={'royal-west':'Royal Melbourne · West','st-andrews-beach':'St Andrews Beach'},base=new URL(course==='royal-west'?'./':'../',location.href),paths={'royal-west':'./','st-andrews-beach':'sab/'};
 const get=(k,f=null)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}},put=(k,v)=>localStorage.setItem(k,JSON.stringify(v)),del=k=>localStorage.removeItem(k);
 let session=get('tp.session.v2'),me=get('tp.me.v2'),adapter,dialog,body,title,status,offlineBtn,installEvent,refreshing,syncing;
 if(!session?.user?.id||me?.id!==session.user.id)me=null;
@@ -29,7 +29,7 @@ function memberLabel(){return me?.name||'로그인'}
 function loginPage(){
  show('회원 로그인','<p>초대받은 이메일 주소로 인증합니다. 로그인 후 승인된 1촌과 동반 스코어를 작성할 수 있습니다.</p><label>이메일<input id="tpEmail" type="email" autocomplete="email"></label><div class="tpActions"><button class="tpPrimary" id="tpSend">인증 이메일 받기</button></div><label>인증번호 (이메일에 코드가 있는 경우)<input id="tpCode" autocomplete="one-time-code" inputmode="numeric"></label><button id="tpVerify">인증 완료</button><p>메일에 링크가 있으면 링크를 누르세요. 초기 발송 설정에 따라 허용된 이메일만 받을 수 있습니다.</p>');
  act('tpSend',async()=>{const email=by('tpEmail').value.trim();if(!email.includes('@'))throw Error('이메일을 확인하세요.');
-  const redirect=new URL('index.html',base).href;
+  const redirect=base.href;
   await request('/auth/v1/otp?redirect_to='+encodeURIComponent(redirect),{email,create_user:true});note('인증 이메일을 요청했습니다. 메일함에서 링크 또는 인증번호를 확인하세요.');});
  act('tpVerify',async()=>{const email=by('tpEmail').value.trim(),token=by('tpCode').value.trim();if(!email||!token)throw Error('이메일과 인증번호를 입력해 주세요.');const s=await request('/auth/v1/verify',{email,token,type:'email'});await finishLogin(s);});
 }
@@ -164,7 +164,7 @@ function revise(r,p){
 async function swCall(data,onProgress){const reg=await navigator.serviceWorker.register(new URL('sw.js',base),{scope:base.pathname,updateViaCache:'none'});const pending=reg.installing||reg.waiting;if(pending&&pending.state!=='activated'){await new Promise(resolve=>{const done=()=>{if(['activated','redundant'].includes(pending.state))resolve()};pending.addEventListener('statechange',done);setTimeout(resolve,15000);done()})}const ready=await navigator.serviceWorker.ready;
  const worker=reg.active||ready.active;if(!worker)throw Error('서비스 워커가 아직 준비되지 않았습니다.');
  return new Promise((resolve,reject)=>{const ch=new MessageChannel(),timer=setTimeout(()=>{ch.port1.close();reject(Error('응답 시간 초과'))},90000);ch.port1.onmessage=e=>{if(e.data?.progress){onProgress?.(e.data);return}clearTimeout(timer);ch.port1.close();e.data?.error?reject(Error(e.data.error)):resolve(e.data)};worker.postMessage(data,[ch.port2])})}
-async function offlineStatus(){try{if(!navigator.serviceWorker)return;const s=await swCall({type:'status'});offlineBtn.textContent=s.ready?(s.course===course?'✓ 오프라인':'오프라인: 다른 코스'):'오프라인 저장';offlineBtn.classList.toggle('tpReady',s.ready&&s.course===course)}catch{offlineBtn.textContent='오프라인 저장'}}
+async function offlineStatus(){try{if(!navigator.serviceWorker)return;const s=await swCall({type:'status'});offlineBtn.textContent=s.ready?(s.course===course?(s.version==='tp-golf-v2-3'?'✓ 오프라인':'오프라인 갱신'):'오프라인: 다른 코스'):'오프라인 저장';offlineBtn.classList.toggle('tpReady',s.ready&&s.course===course)}catch{offlineBtn.textContent='오프라인 저장'}}
 async function offline(){
  show('이 코스를 오프라인으로 저장','<p>'+esc(names[course])+'만 저장합니다. 다른 코스는 온라인으로 다시 접속하고 저장해야 합니다. 저장된 스코어는 삭제되지 않습니다.</p><button id="tpDownload" class="tpPrimary">선택 코스 저장 / 다시 설치</button><p>iPhone: Safari 공유 → 홈 화면에 추가. Android: 브라우저 메뉴 → 앱 설치. 홈 화면에 추가하지 않아도 같은 브라우저에서 저장한 코스를 사용할 수 있으나 브라우저가 데이터를 지우면 다시 저장해야 합니다.</p><button id="tpInstallBtn" '+(!installEvent?'hidden':'')+'>홈 화면에 설치</button>');
  act('tpDownload',async()=>{note('코스 저장 중…');const s=await swCall({type:'download',course},v=>note('저장 중 '+v.progress+' / '+v.total));if(s.ready){note('✓ 오프라인 준비 완료. 비행기 모드에서 확인해 주세요.');await offlineStatus()}});
