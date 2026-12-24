@@ -5,7 +5,7 @@ let round=blankRound(),cardPage=0,invalid=false,blocked=false,loaded=false
 function message(s,bad=false){$('saveState').textContent=s;$('saveState').className=bad?'bad':''}
 function restore(){
 try{
-const raw=localStorage.getItem(scoreKey)
+const raw=TP.readRound(scoreKey)
 if(raw){
 const r=JSON.parse(raw)
 if(![1,2,3,4].includes(r.count)||!Number.isInteger(r.hole)||r.hole<0||r.hole>17||typeof r.date!=='string'||r.players.length!==4||!r.players.every(p=>typeof p.name==='string'&&[0,1,2].includes(p.tee)&&p.scores.length===18&&p.scores.every(x=>x===null||Number.isInteger(x)&&x>0&&x<=99)))throw Error()
@@ -15,7 +15,7 @@ if(r.configured===undefined)r.configured=true;r.id??=crypto.randomUUID();round=r
 }
 function persist(){
 if(invalid)return false
-try{localStorage.setItem(scoreKey,JSON.stringify(round));loaded=true;blocked=false;message('✓ 이 브라우저에 자동 저장됨');return true}
+try{TP.writeRound(scoreKey,round);loaded=true;blocked=false;message('✓ 이 브라우저에 자동 저장됨');return true}
 catch{blocked=true;message('저장 실패 · 창을 닫기 전에 PDF나 CSV로 내보내세요.',true);return false}
 }
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -122,15 +122,19 @@ body.innerHTML='<div class="bar manageHead"><strong>선수 '+round.count+'/4명<
 body.innerHTML='<div class="bar switcher"><button '+(!h?'disabled':'')+' onclick="setHole(round.hole-1)">‹ 이전</button><strong>'+(h+1)+'번 홀 타수</strong><button class=on onclick="saveAndNext()">'+(h===17?'마지막 홀 저장':'저장·다음')+'</button></div>'+ps.map((p,i)=>'<div class=player><div><strong>'+esc(pname(p,i))+'</strong> <small id=stats'+i+'></small><br><small>'+teeName(p)+' · P'+par(h,p.tee)+' · '+fmt(sabCardData[h][1+p.tee])+'</small></div><div class=counter><button aria-label="선수 '+(i+1)+' 한 타 줄이기" onclick="stepScore('+i+',-1)">−</button><input id=stroke'+i+' inputmode=numeric maxlength=2 aria-label="선수 '+(i+1)+' 타수" placeholder="'+par(h,p.tee)+'" value="'+(p.scores[h]??par(h,p.tee))+'" onblur="if(!this.value)this.value=this.placeholder" onfocus="this.select()" oninput="score('+i+',this.value)"><button aria-label="선수 '+(i+1)+' 한 타 늘리기" onclick="stepScore('+i+',1)">+</button><button class=erase onclick="score('+i+',&quot;&quot;,true)">지움</button></div></div>').join('')+'<div class="bar quick"><small>기본 파(0) · ±만 조정<br>타수 변경 또는 저장·다음 시 모두 기록</small><button class=on id=confirmPar onclick="setPars()">이 홀 확정</button></div><div class="bar overall"><strong>전체 스코어</strong><small>'+esc(round.date)+' · 홀을 눌러 수정</small></div><div class=parKey>PAR　모든 티 동일</div><div id=summary></div><div class=keynote>홀별 표기　버디 −1 · 파 0 · 보기 +1 · 미입력 –<br>총타수 뒤 괄호는 파 대비 성적입니다. E는 이븐파입니다.</div>'
 refreshTotals()
 }
-$('card').scrollTop=0
+TP.roundCardState(round.id,round.date);$('card').scrollTop=0
 }
 function setPars(){fillHolePars();persist();cardTab(0)}
-function clearScores(){
-let old=round
-round={...blankRound(),configured:true,count:old.count,players:old.players.map(p=>({...p,scores:Array(18).fill(null)}))}
-invalid=false
-if(!persist()){round=old;message('초기화 실패 · 기존 기록을 유지했습니다.',true)}
-$('resetBox').close();cardTab(0)
+function clearScores(){$('resetBox').close();TP.roundManager()}
+function selectRound(id,date){
+ if(invalid)throw Error('기존 저장소를 읽을 수 없어 라운드를 변경하지 않았습니다.');
+ const old=round,wasLoaded=loaded;
+ if((loaded||round.configured||active().some(p=>p.scores.some(x=>x!==null)))&&!persist())throw Error('기존 라운드 저장 실패');
+ const next=id?(id===old.id?old:TP.listRounds(scoreKey).find(r=>r.id===id)):{...blankRound(),date};
+ if(!next)throw Error('라운드를 찾을 수 없습니다.');
+ round=structuredClone(next);if(!persist()){round=old;loaded=wasLoaded;throw Error('선택한 라운드를 저장할 수 없습니다.')}
+ hole=round.hole;render();
+ TP.ensureSelf();if(!$('card').open)$('card').showModal();cardTab(TP.roundLocked(round.id)||round.configured?0:2);
 }
 function matrix(){
 const ps=active(),r=[]
@@ -185,10 +189,11 @@ const blob=pdf?makePdf():makeCsv(),url=URL.createObjectURL(blob),a=document.crea
 a.href=url;a.download='TP_SAB_'+round.date+(pdf?'.pdf':'.csv');$('card').appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)
 }catch{message('파일 생성에 실패했습니다. 다른 형식으로 저장해 주세요.',true)}
 }
-window.addEventListener('storage',e=>{if(e.key===scoreKey&&e.newValue){restore();if($('card').open)cardTab(cardPage)}})
+window.addEventListener('storage',e=>{if((e.key===scoreKey||e.key===scoreKey+'.rounds.v2')&&e.newValue){restore();if($('card').open)cardTab(cardPage)}})
 restore();if(loaded){hole=round.hole;render()}
 TP.mount({
  round:()=>({date:round.date,players:active().map(p=>({...p}))}),
+ localRound:()=>structuredClone(round),localList:()=>TP.listRounds(scoreKey),selectRound,
  setMembers:(ids,members)=>{active().forEach((p,i)=>{p.user_id=ids[i];if(ids[i])p.name=members.find(m=>m.id===ids[i]).name});persist();if($('card').open)cardTab(cardPage)},
  archive:()=>{round.id??=crypto.randomUUID();if(!persist())throw Error('기록을 기기에 저장할 수 없습니다.');return {id:round.id,course:'st-andrews-beach',date:round.date,players:active().map((p,i)=>({user_id:p.user_id||null,name:pname(p,i),tee:['white','red','blue'][p.tee],scores:[...p.scores]}))}},
  clubs:()=>structuredClone(profiles),
