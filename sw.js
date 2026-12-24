@@ -1,5 +1,5 @@
 'use strict';
-const V='tp-golf-v2-5',META='tp-golf-selection-v2',root=self.registration.scope;
+const V='tp-golf-v2-6',META='tp-golf-selection-v2',root=self.registration.scope;
 const url=p=>new URL(p,root).href, common=['tp.js','tp.css','tp-config.js','manifest.webmanifest','tp180.png','tp192.png','tp512.png'];
 const files={'royal-west':['index.html',...Array.from({length:18},(_,i)=>(i+1)+'.jpg')],'st-andrews-beach':['sab/index.html','sab/data.js','sab/app.js','sab/score.js','sab/ODbL.txt']};
 const entry={'royal-west':'./','st-andrews-beach':'sab/'};

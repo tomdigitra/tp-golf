@@ -7,6 +7,38 @@ let session=get('tp.session.v2'),me=get('tp.me.v2'),adapter,dialog,body,title,st
 if(!session?.user?.id||me?.id!==session.user.id)me=null;
 const uid=()=>session?.user?.id||null,key=k=>uid()?k+'.user.'+uid():k,esc=x=>String(x??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
 const by=id=>document.getElementById(id);
+const vaultKey=k=>k+'.rounds.v2';
+function vault(k){
+ const raw=localStorage.getItem(vaultKey(k));if(raw===null)return null;
+ const v=JSON.parse(raw);if(!v||!Array.isArray(v.rounds)||v.rounds.some(r=>!r||typeof r.id!=='string')||!v.rounds.some(r=>r.id===v.active))throw Error('라운드 저장소 형식 오류');return v;
+}
+function readRound(k){const v=vault(k);return v?JSON.stringify(v.rounds.find(r=>r.id===v.active)):localStorage.getItem(k)}
+function writeRound(k,r){
+ const v=vault(k)||{active:r.id,rounds:[]};const i=v.rounds.findIndex(x=>x.id===r.id),copy={...r,updatedAt:new Date().toISOString()};
+ if(i<0)v.rounds.push(copy);else v.rounds[i]=copy;v.active=r.id;put(vaultKey(k),v);
+}
+function listRounds(k){return vault(k)?.rounds||[]}
+function roundState(id){return outbox().some(r=>r.id===id)?'저장 대기':get(key('tp.synced'),[]).includes(id)?'서버 저장 완료':''}
+function roundLocked(id){return !!roundState(id)}
+function roundDate(){const d=new Date();return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
+function roundManager(){
+ if(!adapter?.localRound)return;
+ const current=adapter.localRound(),items=adapter.localList().slice().sort((a,b)=>b.date.localeCompare(a.date)||String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+ if(!items.some(r=>r.id===current.id)&&(current.configured||current.players.slice(0,current.count).some(p=>p.scores.some(x=>x!==null))))items.unshift(current);
+ show(names[course]+' · 라운드 관리','<label>새 라운드 날짜<input type="date" id="tpNewDate" value="'+roundDate()+'"></label><button id="tpNewRound" class="tpPrimary">+ 새 라운드 시작</button><p>같은 날짜에도 여러 라운드를 만들 수 있습니다. 선수와 스코어는 각각 저장됩니다.</p><h3>이 기기의 라운드 ('+items.length+')</h3>'+ (items.length?items.map((r,i)=>{
+  const ps=r.players.slice(0,r.count),holes=Array.from({length:18},(_,j)=>ps.every(p=>p.scores[j]!==null)).filter(Boolean).length;
+  return '<button class="tpRecord" id="tpLocalRound'+i+'"><strong>'+esc(r.date)+' · '+(r.id===current.id?'현재 · ':'')+esc(roundState(r.id)||(holes===18?'18홀 완료':'진행 중'))+'</strong><br>'+esc(ps.map(p=>{const n=p.scores.filter(x=>x!==null);return p.name+' '+(n.length?n.reduce((a,b)=>a+b,0)+'타':'미기록')}).join(' · '))+'<br><small>'+holes+'/18홀 · '+(roundLocked(r.id)?'보기':'이어하기 / 수정')+'</small></button>';
+ }).join(''):'<p>아직 저장된 라운드가 없습니다.</p>')+'<button id="tpRoundHistory">서버에 저장된 기록 보기</button>');
+ act('tpNewRound',()=>{const date=by('tpNewDate').value;if(!date)throw Error('라운드 날짜를 선택하세요.');adapter.selectRound(null,date);dialog.close()});
+ items.forEach((r,i)=>act('tpLocalRound'+i,()=>{adapter.selectRound(r.id);dialog.close()}));
+ act('tpRoundHistory',()=>{historyCourse=true;return historyPage()});
+}
+function roundCardState(id,date){
+ const b=by('tpRoundManager');if(b)b.textContent='라운드 관리 · '+date+(roundState(id)?' · '+roundState(id):'');
+ const locked=roundLocked(id);for(const k of ['adjust','tpMembersButton','tpSaveRound']){const el=by(k);if(el)el.disabled=locked;}
+ if(locked){by('cardBody')?.querySelectorAll('input,select,button').forEach(el=>{if(!el.hasAttribute('onclick')||!el.getAttribute('onclick').startsWith('setHole('))el.disabled=true});}
+}
+
 function fail(e){return e?.message||String(e)}
 function sessionSave(s){session={access_token:s.access_token,refresh_token:s.refresh_token,user:s.user,expires_at:s.expires_at||Math.floor(Date.now()/1000)+(s.expires_in||3600)};put('tp.session.v2',session)}
 async function request(path,payload,auth=false,method='POST'){
@@ -39,6 +71,7 @@ async function finishLogin(s){sessionSave(s);try{me=await rpc('join');put('tp.me
  if(copy)for(const k of ['tp.royal-west.round.v1','west-clubs-1','west-clubs-1tee','tp.sab.round.v1','sab-review-clubs','sab-review-tee','sab-review-hole','sab-review-notes']){
   const v=localStorage.getItem(k),dst=key(k);if(v!==null&&localStorage.getItem(dst)===null)localStorage.setItem(dst,v)
  }
+ if(copy)for(const k of ['tp.royal-west.round.v1','tp.sab.round.v1']){const v=localStorage.getItem(vaultKey(k)),dst=vaultKey(key(k));if(v!==null&&localStorage.getItem(dst)===null)localStorage.setItem(dst,v)}
  location.reload();
 }
 async function callback(){
@@ -76,6 +109,7 @@ async function roster(){
 }
 function ensureSelf(){
  if(!me||!uid()||!adapter)return;
+ if(adapter.localRound&&roundLocked(adapter.localRound().id))return;
  const r=adapter.round(),first=r.players[0];if(!first||first.user_id===uid()&&first.name===me.name)return;
  const ids=r.players.map((p,i)=>i===0?uid():p.user_id===uid()?null:p.user_id||null);
  adapter.setMembers(ids,[{id:uid(),name:me.name},...r.players.filter(p=>p.user_id&&p.user_id!==uid()).map(p=>({id:p.user_id,name:p.name}))]);
@@ -122,19 +156,19 @@ async function saveRound(){
  ensureSelf();const r=adapter.round();
  if(!r.players.length||r.players.some(p=>p.scores.length!==18||p.scores.some(s=>!Number.isInteger(s)||s<1||s>99)))return show('라운딩 저장','<p>모든 참여 선수의 18홀 타수를 입력한 후 저장하세요.</p>');
  show('라운딩 기록 저장','<p>'+esc(names[course])+' · '+esc(r.date)+'</p>'+r.players.map(p=>'<div class="tpBlock"><strong>'+esc(p.name)+'</strong> · '+p.scores.reduce((a,b)=>a+b,0)+'타<br><small>'+(p.user_id===uid()?'내 기록':p.user_id?'1촌 · 본인 승인 필요':'게스트 기록')+'</small></div>').join('')+'<p>동반 회원은 자기 스코어를 승인해야 개인 기록에 반영됩니다. 저장 후에는 새 라운딩을 시작하기 전 중복 제출이 방지됩니다.</p><button id="tpCommit" class="tpPrimary">확정 및 저장</button>');
- act('tpCommit',async()=>{const data=adapter.archive();if(get(key('tp.synced'),[]).includes(data.id))return note('이미 서버에 저장된 라운딩입니다.');const pending=outbox(),old=pending.find(x=>x.id===data.id);if(old&&JSON.stringify(old)!==JSON.stringify(data))throw Error('저장 대기 중인 기록은 변경할 수 없습니다. 먼저 동기화하세요.');if(!old)put(key('tp.pending'),[...pending,data]);const err=await flush();note(outbox().some(x=>x.id===data.id)?'기기에 안전하게 저장했습니다. 온라인 시 다시 전송합니다.'+(err?' ('+err+')':''):'서버 저장 완료 · 동반 회원에게 승인 대기 기록이 등록되었습니다.');})
+ act('tpCommit',async()=>{const data=adapter.archive();if(get(key('tp.synced'),[]).includes(data.id))return note('이미 서버에 저장된 라운딩입니다.');const pending=outbox(),old=pending.find(x=>x.id===data.id);if(old&&JSON.stringify(old)!==JSON.stringify(data))throw Error('저장 대기 중인 기록은 변경할 수 없습니다. 먼저 동기화하세요.');if(!old)put(key('tp.pending'),[...pending,data]);const err=await flush();note(outbox().some(x=>x.id===data.id)?'기기에 안전하게 저장했습니다. 온라인 시 다시 전송합니다.'+(err?' ('+err+')':''):'서버 저장 완료 · 동반 회원에게 승인 대기 기록이 등록되었습니다.');if(adapter.localRound)roundCardState(adapter.localRound().id,adapter.localRound().date);})
 }
-let historyOffset=0,historyMine=true,historyPending=false;
+let historyOffset=0,historyMine=true,historyPending=false,historyCourse=false;
 async function historyPage(offset=0,mine=true,pending=false){
  if(!uid()){loginPage();return}
  historyOffset=offset;historyMine=mine;historyPending=pending;
  show('플레이 기록','<p>서버 기록을 불러오는 중입니다. 저장 대기 '+outbox().length+'건</p>');
  const err=await flush();if(!navigator.onLine){note('과거 기록을 조회하려면 인터넷 연결이 필요합니다. 저장 대기 '+outbox().length+'건',true);return}
  try{
-  const rows=await rpc(pending?'pending_rounds':'history',{mine,offset});
-  show('플레이 기록','<div class="tpActions"><button id="tpMine" '+(!pending&&mine?'class="tpPrimary"':'')+'>나의 기록</button><button id="tpShared" '+(!pending&&!mine?'class="tpPrimary"':'')+'>공동 기록</button><button id="tpPending" '+(pending?'class="tpPrimary"':'')+'>승인 / 수정</button><button id="tpRetry">동기화 ('+outbox().length+')</button></div>'+ (rows.length?rows.map((r,i)=>{const p=r.players.find(p=>p.user_id===uid());const unresolved=r.players.filter(p=>p.approval!=='approved');return '<button class="tpRecord" id="tpHistory'+i+'"><strong>'+esc(r.played_on)+' · '+esc(r.course_name)+'</strong><br>'+ (p?'내 스코어 '+p.scores.reduce((a,b)=>a+b,0)+'타 · '+approvalLabel(p.approval):esc(r.players.map(p=>p.name).join(' · ')))+(unresolved.length?' · '+unresolved.length+'명 미확정':'')+'</button>'}).join(''):'<p>해당 기록이 없습니다.</p>')+'<div class="tpActions">'+(offset?'<button id="tpBackHist">이전 기록</button>':'')+(rows.length===100?'<button id="tpMoreHist">다음 기록</button>':'')+'</div>'+ (err&&outbox().length?'<button id="tpQueue">저장 대기 기록 관리</button>':''));
+  const allRows=await rpc(pending?'pending_rounds':'history',{mine,offset});const rows=historyCourse?allRows.filter(r=>r.course===course||r.course_id===course||(course==='royal-west'?/royal\s*melbourne/i:/st\.?\s*andrews/i).test(r.course_name||'')):allRows;
+  show('플레이 기록','<div class="tpActions"><button id="tpHistoryCourse" '+(historyCourse?'class="tpPrimary"':'')+'>'+ (historyCourse?'현재 코스만':'전체 코스')+'</button><button id="tpMine" '+(!pending&&mine?'class="tpPrimary"':'')+'>나의 기록</button><button id="tpShared" '+(!pending&&!mine?'class="tpPrimary"':'')+'>공동 기록</button><button id="tpPending" '+(pending?'class="tpPrimary"':'')+'>승인 / 수정</button><button id="tpRetry">동기화 ('+outbox().length+')</button></div>'+ (rows.length?rows.map((r,i)=>{const p=r.players.find(p=>p.user_id===uid());const unresolved=r.players.filter(p=>p.approval!=='approved');return '<button class="tpRecord" id="tpHistory'+i+'"><strong>'+esc(r.played_on)+' · '+esc(r.course_name)+'</strong><br>'+ (p?'내 스코어 '+p.scores.reduce((a,b)=>a+b,0)+'타 · '+approvalLabel(p.approval):esc(r.players.map(p=>p.name).join(' · ')))+(unresolved.length?' · '+unresolved.length+'명 미확정':'')+'</button>'}).join(''):'<p>해당 기록이 없습니다.</p>')+'<div class="tpActions">'+(offset?'<button id="tpBackHist">이전 기록</button>':'')+(allRows.length===100?'<button id="tpMoreHist">다음 기록</button>':'')+'</div>'+ (err&&outbox().length?'<button id="tpQueue">저장 대기 기록 관리</button>':''));
   if(err)note('저장 대기 '+outbox().length+'건: '+err,true);
-  act('tpMine',()=>historyPage(0,true));act('tpShared',()=>historyPage(0,false));act('tpPending',()=>historyPage(0,true,true));act('tpRetry',()=>historyPage(offset,mine,pending));act('tpBackHist',()=>historyPage(Math.max(0,offset-100),mine,pending));act('tpMoreHist',()=>historyPage(offset+100,mine,pending));act('tpQueue',queuePage);rows.forEach((r,i)=>act('tpHistory'+i,()=>detail(r)));
+  act('tpHistoryCourse',()=>{historyCourse=!historyCourse;return historyPage(0,mine,pending)});act('tpMine',()=>historyPage(0,true));act('tpShared',()=>historyPage(0,false));act('tpPending',()=>historyPage(0,true,true));act('tpRetry',()=>historyPage(offset,mine,pending));act('tpBackHist',()=>historyPage(Math.max(0,offset-100),mine,pending));act('tpMoreHist',()=>historyPage(offset+100,mine,pending));act('tpQueue',queuePage);rows.forEach((r,i)=>act('tpHistory'+i,()=>detail(r)));
  }catch(e){note('온라인 인증 및 연결을 확인하세요: '+fail(e),true)}
 }
 async function queuePage(){
@@ -164,7 +198,7 @@ function revise(r,p){
 async function swCall(data,onProgress){const reg=await navigator.serviceWorker.register(new URL('sw.js',base),{scope:base.pathname,updateViaCache:'none'});const pending=reg.installing||reg.waiting;if(pending&&pending.state!=='activated'){await new Promise(resolve=>{const done=()=>{if(['activated','redundant'].includes(pending.state))resolve()};pending.addEventListener('statechange',done);setTimeout(resolve,15000);done()})}const ready=await navigator.serviceWorker.ready;
  const worker=reg.active||ready.active;if(!worker)throw Error('서비스 워커가 아직 준비되지 않았습니다.');
  return new Promise((resolve,reject)=>{const ch=new MessageChannel(),timer=setTimeout(()=>{ch.port1.close();reject(Error('응답 시간 초과'))},90000);ch.port1.onmessage=e=>{if(e.data?.progress){onProgress?.(e.data);return}clearTimeout(timer);ch.port1.close();e.data?.error?reject(Error(e.data.error)):resolve(e.data)};worker.postMessage(data,[ch.port2])})}
-async function offlineStatus(){try{if(!navigator.serviceWorker)return;const s=await swCall({type:'status'});offlineBtn.textContent=s.ready?(s.course===course?(s.version==='tp-golf-v2-5'?'✓ 오프라인':'오프라인 갱신'):'오프라인: 다른 코스'):'오프라인 저장';offlineBtn.classList.toggle('tpReady',s.ready&&s.course===course)}catch{offlineBtn.textContent='오프라인 저장'}}
+async function offlineStatus(){try{if(!navigator.serviceWorker)return;const s=await swCall({type:'status'});offlineBtn.textContent=s.ready?(s.course===course?(s.version==='tp-golf-v2-6'?'✓ 오프라인':'오프라인 갱신'):'오프라인: 다른 코스'):'오프라인 저장';offlineBtn.classList.toggle('tpReady',s.ready&&s.course===course)}catch{offlineBtn.textContent='오프라인 저장'}}
 async function offline(){
  show('이 코스를 오프라인으로 저장','<p>'+esc(names[course])+'만 저장합니다. 다른 코스는 온라인으로 다시 접속하고 저장해야 합니다. 저장된 스코어는 삭제되지 않습니다.</p><button id="tpDownload" class="tpPrimary">선택 코스 저장 / 다시 설치</button><p>iPhone: Safari 공유 → 홈 화면에 추가. Android: 브라우저 메뉴 → 앱 설치. 홈 화면에 추가하지 않아도 같은 브라우저에서 저장한 코스를 사용할 수 있으나 브라우저가 데이터를 지우면 다시 저장해야 합니다.</p><button id="tpInstallBtn" '+(!installEvent?'hidden':'')+'>홈 화면에 설치</button>');
  act('tpDownload',async()=>{note('코스 저장 중…');const s=await swCall({type:'download',course},v=>note('저장 중 '+v.progress+' / '+v.total));if(s.ready){note('✓ 오프라인 준비 완료. 비행기 모드에서 확인해 주세요.');await offlineStatus()}});
@@ -173,14 +207,14 @@ async function offline(){
 function mount(a){
  adapter=a;
  const bar=document.createElement('div');bar.id='tpBar';bar.innerHTML='<select id="tpCourse" aria-label="코스 선택">'+Object.entries(names).map(([id,name])=>'<option value="'+id+'" '+(course===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select><button id="tpAccount">'+esc(memberLabel())+'</button><button id="tpFriends">1촌</button><button id="tpHistory">기록</button><button id="tpOffline">오프라인 저장</button>';
- document.querySelector('header').after(bar);offlineBtn=by('tpOffline');by('tpCourse').onchange=e=>go(e.target.value);by('tpAccount').onclick=account;by('tpFriends').onclick=()=>friends();by('tpHistory').onclick=()=>historyPage();offlineBtn.onclick=offline;
+ document.querySelector('header').after(bar);offlineBtn=by('tpOffline');by('tpCourse').onchange=e=>go(e.target.value);by('tpAccount').onclick=account;by('tpFriends').onclick=()=>friends();by('tpHistory').onclick=()=>{historyCourse=false;historyPage()};offlineBtn.onclick=offline;
  dialog=document.createElement('dialog');dialog.id='tpDialog';dialog.innerHTML='<div class="tpClose"><h2 id="tpTitle"></h2><button id="tpClose">닫기</button></div><div id="tpMessage" role="status"></div><div id="tpBody"></div>';document.body.appendChild(dialog);title=by('tpTitle');status=by('tpMessage');body=by('tpBody');by('tpClose').onclick=()=>dialog.close();
  window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;by('tpInstallBtn')?.removeAttribute('hidden')});window.addEventListener('appinstalled',()=>{installEvent=null;by('tpInstallBtn')?.setAttribute('hidden','')});window.addEventListener('online',()=>{flush();offlineStatus()});offlineStatus();
  if(uid()){del(key('tp.roster'));rpc('me').then(m=>{me=m;put('tp.me.v2',m);by('tpAccount').textContent=memberLabel();if(by('card')?.open)ensureSelf();return roster()}).then(flush).catch(()=>{});}
  if(new URLSearchParams(location.search).has('friends'))friends();
  callback();
 }
-function cardButtons(){const c=by('card');if(!c||by('tpSaveRound'))return;const b=document.createElement('button');b.id='tpSaveRound';b.textContent='18홀 완료 · 기록 저장';b.onclick=saveRound;const m=document.createElement('button');m.id='tpMembersButton';m.textContent='1촌 / 동반자 연결';m.onclick=chooseMembers;const target=by('exports');target.before(m,b)}
+function cardButtons(){const c=by('card');if(!c||by('tpSaveRound'))return;const b=document.createElement('button');b.id='tpSaveRound';b.textContent='18홀 완료 · 기록 저장';b.onclick=saveRound;const m=document.createElement('button');m.id='tpMembersButton';m.textContent='1촌 / 동반자 연결';m.onclick=chooseMembers;const target=by('exports');target.before(m,b);const r=document.createElement('button');r.id='tpRoundManager';r.style.cssText='width:100%;margin:4px 0;background:#e2eee2;color:#164b35;font-weight:700';r.textContent='라운드 관리';r.onclick=roundManager;by('saveState').after(r)}
 function syncClubs(){if(uid()&&adapter)rpc('save_settings',{course,values:adapter.clubs()}).catch(()=>{})}
-return {key,mount,cardButtons,saveRound,syncClubs,course,ensureSelf,isSelf:i=>i===0&&!!uid()};
+return {key,mount,cardButtons,saveRound,syncClubs,course,ensureSelf,readRound,writeRound,listRounds,roundCardState,roundLocked,roundManager,isSelf:i=>i===0&&!!uid()};
 })();
