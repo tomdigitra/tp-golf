@@ -1,5 +1,5 @@
 'use strict';
-const V='tp-golf-v2-6',META='tp-golf-selection-v2',root=self.registration.scope;
+const V='tp-golf-v2-7',META='tp-golf-selection-v2',root=self.registration.scope;
 const url=p=>new URL(p,root).href, common=['tp.js','tp.css','tp-config.js','manifest.webmanifest','tp180.png','tp192.png','tp512.png'];
 const files={'royal-west':['index.html',...Array.from({length:18},(_,i)=>(i+1)+'.jpg')],'st-andrews-beach':['sab/index.html','sab/data.js','sab/app.js','sab/score.js','sab/ODbL.txt']};
 const entry={'royal-west':'./','st-andrews-beach':'sab/'};
@@ -39,5 +39,5 @@ self.addEventListener('fetch',e=>{
      return offlinePage(s)
     }})());return;
  }
- if([...common,...Object.values(files).flat()].includes(path))e.respondWith((async()=>{try{const r=await fetch(e.request);if(r.ok)return r;throw Error('HTTP')}catch{const s=await selection();if(s){const r=await (await caches.open(s.cache)).match(url(path));if(r)return r}return new Response('Offline',{status:503})}})());
+ if([...common,...Object.values(files).flat()].includes(path))e.respondWith((async()=>{try{const r=await fetch(e.request,{cache:path.endsWith('.js')?'no-cache':'default'});if(r.ok)return r;throw Error('HTTP')}catch{const s=await selection();if(s){const r=await (await caches.open(s.cache)).match(url(path));if(r)return r}return new Response('Offline',{status:503})}})());
 });
