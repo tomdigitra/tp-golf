@@ -26,11 +26,11 @@
 <a href="https://www.royalmelbourne.com.au/courses/the-west-course/">Royal Melbourne GC · Mike Cocking 삽화, 레드 카드 및 공략</a><br><a href="https://thegrint.com/golf-courses/rest-of-world/australia/royal-melbourne-gc/west-course">TheGrint · 화이트</a><br><a href="https://numberandline.com/courses/royal-melbourne-west">Number & Line · 그린 치수</a><br><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors · ODbL</a><br><a href="https://www.provisualizer.com/mobilelink.php?id=284">ProVisualizer GPS ↗</a></dialog>
 <footer><button id=prev onclick="go(n-1)">‹ 이전</button><span id=page></span><button id=next onclick="go(n+1)">다음 ›</button></footer>
 <dialog id=card>
-<div class="bar cardtop"><strong id=cardTitle>스코어카드</strong><button onclick="closeCard()">닫기 ×</button></div>
+<div class="bar cardtop"><strong id=cardTitle>스코어카드</strong><button id=adjust onclick="cardTab(2)">선수 관리</button><button onclick="closeCard()">닫기 ×</button></div>
 <div id=saveState role=status></div>
 <div id=cardBody></div>
 <div class=bar id=exports><button class=on onclick="exportCard(true)">PDF 저장</button><button onclick="exportCard(false)">CSV 저장</button><button style="color:#983d27" onclick="$('resetBox').showModal()">초기화</button></div>
-<button id=adjust onclick="cardTab(2)">선수 정보 수정</button><details><summary>기존 홀별 거리와 파 보기</summary><div id=total></div><table><thead><tr><th>홀</th><th>화이트</th><th>Par</th><th>레드</th><th>Par</th></tr></thead><tbody id=rows></tbody></table></details>
+<details><summary>기존 홀별 거리와 파 보기</summary><div id=total></div><table><thead><tr><th>홀</th><th>화이트</th><th>Par</th><th>레드</th><th>Par</th></tr></thead><tbody id=rows></tbody></table></details>
 <small>입력 중인 기록은 이 브라우저에 자동 저장됩니다. 완료 후 기록 저장 버튼으로 회원별 서버 기록에 연결하세요.</small>
 </dialog>
 <dialog id=resetBox><h3>18홀 스코어를 모두 지울까요?</h3><p>숨겨진 선수까지 4명의 타수를 지우고 오늘 날짜로 시작합니다. 이름, 티와 클럽 설정은 유지됩니다. 삭제한 기록은 복구할 수 없습니다.</p><section><button autofocus onclick="$('resetBox').close()">취소</button><button style="color:white;background:#923924" onclick="clearScores()">전체 타수 삭제</button></section></dialog>
@@ -437,13 +437,38 @@ return {total,base,num,relative:!num?'–':diff>0?'+'+diff:diff===0?'E':String(d
 function openCard(){if(!loaded&&!invalid&&!blocked)round.players[0].tee=$('tee').selectedIndex;round.hole=n;TP.ensureSelf();$('card').showModal();cardTab(round.configured?0:2)}
 $('card').addEventListener('cancel',e=>{e.preventDefault();closeCard()})
 function closeCard(){$('card').close();if(n!==round.hole)go(round.hole)}
-function setHole(h){round.hole=h;persist();cardTab(0)}
-function changeSize(v){round.count=+v;persist();cardTab(2)}
-function changePlayer(i,k,v){if(k==='name'&&TP.isSelf(i))return;round.players[i][k]=k==='tee'?+v:v;if(k==='name')round.players[i].user_id=null;persist()}
+function setHole(h){if(!Number.isInteger(h)||h<0||h>17)return;round.hole=h;persist();cardTab(0)}
+function fillHolePars(h=round.hole){for(const p of active())p.scores[h]??=par(h,p.tee)}
+function saveAndNext(){fillHolePars();if(round.hole<17)round.hole++;persist();cardTab(0)}
+const emptyPlayer=i=>({name:'플레이어 '+(i+1),tee:0,scores:Array(18).fill(null),user_id:null})
+const hasRetainedPlayer=p=>!!p&&(!!p.user_id||p.scores.some(n=>n!==null)||!/^플레이어 \d+$/.test(p.name))
+function addPlayer(){
+ if(round.count>=4)return;
+ const i=round.count,old=round.players[i];
+ if(!hasRetainedPlayer(old))round.players[i]=emptyPlayer(i);
+ round.count++;
+ if(!persist()){round.count--;round.players[i]=old;return}
+ cardTab(2)
+}
+function removePlayer(i){
+ if(!Number.isInteger(i)||i<0||i>=round.count||round.count<=1||TP.isSelf(i))return;
+ const p=round.players[i];
+ if(!confirm(pname(p,i)+' 선수를 삭제할까요? 이 선수의 현재 라운드 타수도 삭제됩니다. 다른 선수 및 서버에 저장된 과거 기록은 유지됩니다.'))return;
+ const before=round.players,count=round.count;
+ round.players=before.filter((_,j)=>j!==i);round.players.push(emptyPlayer(3));round.count--;
+ if(!persist()){round.players=before;round.count=count;return}
+ cardTab(2)
+}
+function changePlayer(i,k,v){
+ const p=active()[i];if(!p||k==='name'&&(TP.isSelf(i)||p.user_id))return;
+ p[k]=k==='tee'?+v:v;persist()
+}
 function score(i,v,rerender=false){
 let p=round.players[i],h=round.hole
 if(v!==''&&!/^[1-9][0-9]?$/.test(String(v))){$('stroke'+i).value=p.scores[h]??par(h,p.tee);message('타수는 1~99 사이로 입력하세요.',true);return}
-p.scores[h]=v===''?null:+v;persist()
+p.scores[h]=v===''?null:+v;
+if(v!=='')fillHolePars(h);
+persist()
 if(rerender)cardTab(0);else refreshTotals()
 }
 function stepScore(i,step){
@@ -461,11 +486,12 @@ const ps=active()
 ps.forEach((p,i)=>{
 const s=result(p)
 $('stroke'+i).className=p.scores[round.hole]===null?'provisional':''
+$('stroke'+i).title=p.scores[round.hole]===null?'기본 파 · 저장 시 반영':'저장된 타수'
 $('stats'+i).textContent=s.num?s.num+'홀 · '+s.total+'타 ('+s.relative+')':'미기록'
 })
 let complete=ps.every(p=>p.scores[round.hole]!==null)
 $('confirmPar').disabled=complete
-$('confirmPar').textContent=complete?'기록 완료':'기본 파 확정'
+$('confirmPar').textContent=complete?'✓ 이 홀 저장됨':'이 홀 저장'
 $('summary').innerHTML=[0,9].map(start=>{
 let body='<table class="nine"><thead><tr><th>'+(start?'IN':'OUT')+'</th>'
 for(let j=start;j<start+9;j++)body+='<th class="'+(round.hole===j?'focusHole':'')+'"><button aria-label="'+(j+1)+'번 홀" onclick="setHole('+j+')">'+(j+1)+'</button></th>'
@@ -495,16 +521,18 @@ function beginRound(){round.configured=true;persist();cardTab(0)}
 function cardTab(v){
 cardPage=v===2?2:0
 const h=round.hole,ps=active(),body=$('cardBody')
-$('exports').hidden=$('adjust').hidden=cardPage===2; $('cardTitle').textContent=cardPage===2?'선수 설정':'스코어카드 · '+active().length+'명'
+$('exports').hidden=$('adjust').hidden=cardPage===2;
+if($('tpSaveRound'))$('tpSaveRound').hidden=cardPage===2;
+$('cardTitle').textContent=cardPage===2?'선수 관리':'스코어카드 · '+active().length+'명'
 if(cardPage===2){
-body.innerHTML='<div class=bar><label>인원 <select onchange="changeSize(this.value)">'+[1,2,3,4].map(k=>'<option value="'+k+'" '+(k===round.count?'selected':'')+'>'+k+'명</option>').join('')+'</select></label><input type=date aria-label="라운드 날짜" value="'+esc(round.date)+'" onchange="round.date=this.value||today();this.value=round.date;persist()"></div>'+ps.map((p,i)=>'<div class=name><span>'+(i+1)+'</span><input aria-label="선수 '+(i+1)+' 이름" maxlength=60 '+(TP.isSelf(i)?'readonly':'')+' value="'+esc(p.name)+'" onfocus="this.select()" oninput="changePlayer('+i+',&quot;name&quot;,this.value)"><select aria-label="선수 '+(i+1)+' 티" onchange="changePlayer('+i+',&quot;tee&quot;,this.value)"><option value=0>화이트</option><option value=1 '+(p.tee?'selected':'')+'>레드</option></select></div>').join('')+'<p><small>인원을 줄여도 기존 타수는 유지됩니다. 티를 바꾸면 기록한 홀의 기준 파도 바뀝니다. 코스 공략용 티는 별도로 선택합니다.</small></p><button class=on style="width:100%" onclick="beginRound()">설정 완료</button>'
+body.innerHTML='<div class="bar manageHead"><strong>선수 '+round.count+'/4명</strong><input type=date aria-label="라운드 날짜" value="'+esc(round.date)+'" onchange="round.date=this.value||today();this.value=round.date;persist()"></div>'+ps.map((p,i)=>'<div class="name manageRow"><span class=playerNo>'+(i+1)+'</span><input aria-label="선수 '+(i+1)+' 이름" maxlength=60 '+(TP.isSelf(i)||p.user_id?'readonly':'')+' value="'+esc(p.name)+'" onfocus="this.select()" oninput="changePlayer('+i+',&quot;name&quot;,this.value)">'+'<select aria-label="선수 '+(i+1)+' 티" onchange="changePlayer('+i+',&quot;tee&quot;,this.value)"><option value=0 '+(p.tee===0?'selected':'')+'>화이트</option><option value=1 '+(p.tee?'selected':'')+'>레드</option></select>'+(TP.isSelf(i)?'<small class=selfTag>나</small>':'<button type=button class=deletePlayer aria-label="선수 '+(i+1)+' 삭제" '+(round.count===1?'disabled':'')+' onclick="removePlayer('+i+')">삭제</button>')+'</div>').join('')+'<div class=bar><button class=addPlayer '+(round.count>=4?'disabled':'')+' onclick="addPlayer()">'+(round.count<4&&hasRetainedPlayer(round.players[round.count])?'숨긴 선수 복원':'+ 선수 추가')+'</button><button class=on onclick="beginRound()">설정 완료</button></div><p><small>게스트는 이름과 티를 수정할 수 있습니다. 1촌은 아래 동반자 연결에서 변경하세요. 삭제는 현재 라운드에만 적용됩니다.</small></p>'
 }else{
-body.innerHTML='<div class="bar switcher"><button '+(!h?'disabled':'')+' onclick="setHole(round.hole-1)">‹ 이전</button><strong>'+(h+1)+'번 홀 타수</strong><button '+(h===17?'disabled':'')+' onclick="setHole(round.hole+1)">다음 ›</button></div>'+ps.map((p,i)=>'<div class=player><div><strong>'+esc(pname(p,i))+'</strong> <small id=stats'+i+'></small><br><small>'+teeName(p)+' · P'+par(h,p.tee)+' · '+D(data[h][1+p.tee])+'</small></div><div class=counter><button aria-label="선수 '+(i+1)+' 한 타 줄이기" onclick="stepScore('+i+',-1)">−</button><input id=stroke'+i+' inputmode=numeric maxlength=2 aria-label="선수 '+(i+1)+' 타수" placeholder="'+par(h,p.tee)+'" value="'+(p.scores[h]??par(h,p.tee))+'" onblur="if(!this.value)this.value=this.placeholder" onfocus="this.select()" oninput="score('+i+',this.value)"><button aria-label="선수 '+(i+1)+' 한 타 늘리기" onclick="stepScore('+i+',1)">+</button><button class=erase onclick="score('+i+',&quot;&quot;,true)">지움</button></div></div>').join('')+'<div class="bar quick"><small>회색은 기본 파 · ±로 조정</small><button class=on id=confirmPar onclick="setPars()">이 홀 확정</button></div><div class="bar overall"><strong>전체 스코어</strong><small>'+esc(round.date)+' · 홀을 눌러 수정</small></div><div class=parKey>PAR　<span class=whitePar>화이트</span> / <span class=redPar>레드</span></div><div id=summary></div><div class=keynote>홀별 표기　버디 −1 · 파 0 · 보기 +1 · 미입력 –<br>총타수 뒤 괄호는 파 대비 성적입니다. E는 이븐파입니다.</div>'
+body.innerHTML='<div class="bar switcher"><button '+(!h?'disabled':'')+' onclick="setHole(round.hole-1)">‹ 이전</button><strong>'+(h+1)+'번 홀 타수</strong><button class=on onclick="saveAndNext()">'+(h===17?'마지막 홀 저장':'저장·다음')+'</button></div>'+ps.map((p,i)=>'<div class=player><div><strong>'+esc(pname(p,i))+'</strong> <small id=stats'+i+'></small><br><small>'+teeName(p)+' · P'+par(h,p.tee)+' · '+D(data[h][1+p.tee])+'</small></div><div class=counter><button aria-label="선수 '+(i+1)+' 한 타 줄이기" onclick="stepScore('+i+',-1)">−</button><input id=stroke'+i+' inputmode=numeric maxlength=2 aria-label="선수 '+(i+1)+' 타수" placeholder="'+par(h,p.tee)+'" value="'+(p.scores[h]??par(h,p.tee))+'" onblur="if(!this.value)this.value=this.placeholder" onfocus="this.select()" oninput="score('+i+',this.value)"><button aria-label="선수 '+(i+1)+' 한 타 늘리기" onclick="stepScore('+i+',1)">+</button><button class=erase onclick="score('+i+',&quot;&quot;,true)">지움</button></div></div>').join('')+'<div class="bar quick"><small>기본 파(0) · ±만 조정<br>타수 변경 또는 저장·다음 시 모두 기록</small><button class=on id=confirmPar onclick="setPars()">이 홀 확정</button></div><div class="bar overall"><strong>전체 스코어</strong><small>'+esc(round.date)+' · 홀을 눌러 수정</small></div><div class=parKey>PAR　<span class=whitePar>화이트</span> / <span class=redPar>레드</span></div><div id=summary></div><div class=keynote>홀별 표기　버디 −1 · 파 0 · 보기 +1 · 미입력 –<br>총타수 뒤 괄호는 파 대비 성적입니다. E는 이븐파입니다.</div>'
 refreshTotals()
 }
 $('card').scrollTop=0
 }
-function setPars(){for(const p of active())p.scores[round.hole]??=par(round.hole,p.tee);persist();cardTab(0)}
+function setPars(){fillHolePars();persist();cardTab(0)}
 function clearScores(){
 let old=round
 round={...blankRound(),configured:true,count:old.count,players:old.players.map(p=>({...p,scores:Array(18).fill(null)}))}
