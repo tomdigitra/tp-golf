@@ -10,14 +10,41 @@ const by=id=>document.getElementById(id);
 const vaultKey=k=>k+'.rounds.v2';
 function vault(k){
  const raw=localStorage.getItem(vaultKey(k));if(raw===null)return null;
- const v=JSON.parse(raw);if(!v||!Array.isArray(v.rounds)||v.rounds.some(r=>!r||typeof r.id!=='string')||!v.rounds.some(r=>r.id===v.active))throw Error('라운드 저장소 형식 오류');return v;
+ const v=JSON.parse(raw);if(!v||!Array.isArray(v.rounds)||v.rounds.some(r=>!r||typeof r.id!=='string')||(v.rounds.length? !v.rounds.some(r=>r.id===v.active):v.active!==null))throw Error('라운드 저장소 형식 오류');return v;
 }
-function readRound(k){const v=vault(k);return v?JSON.stringify(v.rounds.find(r=>r.id===v.active)):localStorage.getItem(k)}
+function readRound(k){const v=vault(k);return v?(v.active===null?null:JSON.stringify(v.rounds.find(r=>r.id===v.active))):localStorage.getItem(k)}
 function writeRound(k,r){
+ if(get(key('tp.deleted.local'),[]).includes(r.id))throw Error('삭제된 라운딩은 다시 저장할 수 없습니다.');
  const v=vault(k)||{active:r.id,rounds:[]};const i=v.rounds.findIndex(x=>x.id===r.id),copy={...r,updatedAt:new Date().toISOString()};
  if(i<0)v.rounds.push(copy);else v.rounds[i]=copy;v.active=r.id;put(vaultKey(k),v);
 }
 function listRounds(k){return vault(k)?.rounds||[]}
+const roundKeys=()=>['tp.royal-west.round.v1','tp.sab.round.v1'].map(key);
+function removeFromVault(k,id,legacyActive=false){
+ const v=vault(k);
+ if(v&&v.rounds.some(r=>r.id===id)){v.rounds=v.rounds.filter(r=>r.id!==id);if(v.active===id)v.active=v.rounds[0]?.id||null;put(vaultKey(k),v);}
+ const legacy=get(k);if(legacy&&(legacy.id===id||(!legacy.id&&legacyActive&&!v))){if(!v)put(vaultKey(k),{active:null,rounds:[]});del(k);}
+}
+function purgeLocal(id){
+ const active=adapter?.localRound?.().id===id;
+ for(const k of roundKeys())removeFromVault(k,id,active&&k===key(course==='royal-west'?'tp.royal-west.round.v1':'tp.sab.round.v1'));
+ put(key('tp.deleted.local'),[...new Set([...get(key('tp.deleted.local'),[]),id])]);
+ if(outbox().some(x=>x.id===id))put(key('tp.pending'),outbox().filter(x=>x.id!==id));
+ const synced=get(key('tp.synced'),[]);if(synced.includes(id))put(key('tp.synced'),synced.filter(x=>x!==id));
+ if(active)adapter.resetAfterDelete();
+}
+async function syncDeleted(){
+ const ids=await rpc('deleted_round_ids'),known=new Set(get(key('tp.deleted.local'),[]));
+ for(const id of ids)if(!known.has(id)||adapter?.localRound?.().id===id||outbox().some(x=>x.id===id))purgeLocal(id);
+}
+async function deleteLocal(r){
+ const state=roundState(r.id),players=r.players.slice(0,r.count).map(p=>p.name).join(' · ');
+ if(!confirm(names[course]+' · '+r.date+'\n'+players+'\n\n이 라운딩을 삭제할까요? 서버에 저장된 경우 승인한 동반 회원은 개인 기록을 유지합니다. 삭제는 되돌릴 수 없습니다.'))return;
+ if(syncing)throw Error('동기화 중입니다. 잠시 후 다시 시도하세요.');
+ if(uid()&&navigator.onLine){await rpc('round_delete',{round_id:r.id});}
+ else if(state)throw Error('서버 저장 또는 저장 대기 기록의 삭제는 인터넷 연결이 필요합니다.');
+ purgeLocal(r.id);roundManager();note('라운딩을 삭제했습니다.');
+}
 function roundState(id){return outbox().some(r=>r.id===id)?'저장 대기':get(key('tp.synced'),[]).includes(id)?'서버 저장 완료':''}
 function roundLocked(id){return !!roundState(id)}
 function roundDate(){const d=new Date();return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
@@ -27,10 +54,10 @@ function roundManager(){
  if(!items.some(r=>r.id===current.id)&&(current.configured||current.players.slice(0,current.count).some(p=>p.scores.some(x=>x!==null))))items.unshift(current);
  show(names[course]+' · 라운드 관리','<label>새 라운드 날짜<input type="date" id="tpNewDate" value="'+roundDate()+'"></label><button id="tpNewRound" class="tpPrimary">+ 새 라운드 시작</button><p>같은 날짜에도 여러 라운드를 만들 수 있습니다. 선수와 스코어는 각각 저장됩니다.</p><h3>이 기기의 라운드 ('+items.length+')</h3>'+ (items.length?items.map((r,i)=>{
   const ps=r.players.slice(0,r.count),holes=Array.from({length:18},(_,j)=>ps.every(p=>p.scores[j]!==null)).filter(Boolean).length;
-  return '<button class="tpRecord" id="tpLocalRound'+i+'"><strong>'+esc(r.date)+' · '+(r.id===current.id?'현재 · ':'')+esc(roundState(r.id)||(holes===18?'18홀 완료':'진행 중'))+'</strong><br>'+esc(ps.map(p=>{const n=p.scores.filter(x=>x!==null);return p.name+' '+(n.length?n.reduce((a,b)=>a+b,0)+'타':'미기록')}).join(' · '))+'<br><small>'+holes+'/18홀 · '+(roundLocked(r.id)?'보기':'이어하기 / 수정')+'</small></button>';
+  return '<button class="tpRecord" id="tpLocalRound'+i+'"><strong>'+esc(r.date)+' · '+(r.id===current.id?'현재 · ':'')+esc(roundState(r.id)||(holes===18?'18홀 완료':'진행 중'))+'</strong><br>'+esc(ps.map(p=>{const n=p.scores.filter(x=>x!==null);return p.name+' '+(n.length?n.reduce((a,b)=>a+b,0)+'타':'미기록')}).join(' · '))+'<br><small>'+holes+'/18홀 · '+(roundLocked(r.id)?'보기':'이어하기 / 수정')+'</small></button><button style="color:#982e24" id="tpDeleteLocal'+i+'">이 라운딩 삭제</button>';
  }).join(''):'<p>아직 저장된 라운드가 없습니다.</p>')+'<button id="tpRoundHistory">서버에 저장된 기록 보기</button>');
  act('tpNewRound',()=>{const date=by('tpNewDate').value;if(!date)throw Error('라운드 날짜를 선택하세요.');adapter.selectRound(null,date);dialog.close()});
- items.forEach((r,i)=>act('tpLocalRound'+i,()=>{adapter.selectRound(r.id);dialog.close()}));
+ items.forEach((r,i)=>{act('tpLocalRound'+i,()=>{adapter.selectRound(r.id);dialog.close()});act('tpDeleteLocal'+i,()=>deleteLocal(r))});
  act('tpRoundHistory',()=>{historyCourse=true;return historyPage()});
 }
 function roundCardState(id,date){
@@ -149,14 +176,14 @@ async function chooseMembers(){
 function outbox(){return get(key('tp.pending'),[])}
 async function flush(){
  if(!uid()||syncing||!navigator.onLine)return;syncing=true;
- try{for(const item of outbox()){try{await rpc('save_round',item);put(key('tp.pending'),outbox().filter(x=>x.id!==item.id));let saved=get(key('tp.synced'),[]);put(key('tp.synced'),[...saved.filter(x=>x!==item.id),item.id].slice(-500))}catch(e){return fail(e)}}}finally{syncing=false}
+ try{await syncDeleted();for(const item of outbox()){try{if(!outbox().some(x=>x.id===item.id))continue;const result=await rpc('save_round',item);if(result?.deleted){purgeLocal(item.id);continue;}put(key('tp.pending'),outbox().filter(x=>x.id!==item.id));let saved=get(key('tp.synced'),[]);put(key('tp.synced'),[...saved.filter(x=>x!==item.id),item.id].slice(-500))}catch(e){return fail(e)}}}catch(e){return fail(e)}finally{syncing=false}
 }
 async function saveRound(){
  if(!uid()){loginPage();return}
  ensureSelf();const r=adapter.round();
  if(!r.players.length||r.players.some(p=>p.scores.length!==18||p.scores.some(s=>!Number.isInteger(s)||s<1||s>99)))return show('라운딩 저장','<p>모든 참여 선수의 18홀 타수를 입력한 후 저장하세요.</p>');
  show('라운딩 기록 저장','<p>'+esc(names[course])+' · '+esc(r.date)+'</p>'+r.players.map(p=>'<div class="tpBlock"><strong>'+esc(p.name)+'</strong> · '+p.scores.reduce((a,b)=>a+b,0)+'타<br><small>'+(p.user_id===uid()?'내 기록':p.user_id?'1촌 · 본인 승인 필요':'게스트 기록')+'</small></div>').join('')+'<p>동반 회원은 자기 스코어를 승인해야 개인 기록에 반영됩니다. 저장 후에는 새 라운딩을 시작하기 전 중복 제출이 방지됩니다.</p><button id="tpCommit" class="tpPrimary">확정 및 저장</button>');
- act('tpCommit',async()=>{const data=adapter.archive();if(get(key('tp.synced'),[]).includes(data.id))return note('이미 서버에 저장된 라운딩입니다.');const pending=outbox(),old=pending.find(x=>x.id===data.id);if(old&&JSON.stringify(old)!==JSON.stringify(data))throw Error('저장 대기 중인 기록은 변경할 수 없습니다. 먼저 동기화하세요.');if(!old)put(key('tp.pending'),[...pending,data]);const err=await flush();note(outbox().some(x=>x.id===data.id)?'기기에 안전하게 저장했습니다. 온라인 시 다시 전송합니다.'+(err?' ('+err+')':''):'서버 저장 완료 · 동반 회원에게 승인 대기 기록이 등록되었습니다.');if(adapter.localRound)roundCardState(adapter.localRound().id,adapter.localRound().date);})
+ act('tpCommit',async()=>{const data=adapter.archive();if(get(key('tp.synced'),[]).includes(data.id))return note('이미 서버에 저장된 라운딩입니다.');const pending=outbox(),old=pending.find(x=>x.id===data.id);if(old&&JSON.stringify(old)!==JSON.stringify(data))throw Error('저장 대기 중인 기록은 변경할 수 없습니다. 먼저 동기화하세요.');if(!old)put(key('tp.pending'),[...pending,data]);const err=await flush();if(get(key('tp.deleted.local'),[]).includes(data.id)){note('이미 삭제된 라운딩입니다.',true);return;}note(outbox().some(x=>x.id===data.id)?'기기에 안전하게 저장했습니다. 온라인 시 다시 전송합니다.'+(err?' ('+err+')':''):'서버 저장 완료 · 동반 회원에게 승인 대기 기록이 등록되었습니다.');if(adapter.localRound)roundCardState(adapter.localRound().id,adapter.localRound().date);})
 }
 let historyOffset=0,historyMine=true,historyPending=false,historyCourse=false;
 async function historyPage(offset=0,mine=true,pending=false){
@@ -186,8 +213,9 @@ async function detail(r){
  show('공동 스코어카드','<p>'+esc(r.course_name)+' · '+esc(r.played_on)+'</p><table class="tpTable"><thead><tr><th>홀</th>'+r.players.map(p=>'<th>'+esc(p.name)+'<br>'+esc(p.tee)+'<br><small>'+approvalLabel(p.approval)+'</small></th>').join('')+'</tr></thead><tbody>'+Array.from({length:18},(_,i)=>'<tr><td>'+ (i+1)+'</td>'+r.players.map(p=>'<td>'+p.scores[i]+' ('+(p.scores[i]-p.pars[i]>0?'+':'')+(p.scores[i]-p.pars[i])+')</td>').join('')+'</tr>').join('')+'<tr><th>합계</th>'+r.players.map(p=>'<th>'+p.scores.reduce((a,b)=>a+b,0)+'</th>').join('')+'</tr></tbody></table>'+
  (mine?.approval==='pending'?'<p>내 타수를 확인하세요. 승인하기 전에는 내 개인 기록으로 반영되지 않습니다.</p><div class="tpActions"><button id="tpApprove" class="tpPrimary">내 스코어 승인</button><button id="tpCorrection">수정 요청</button><button id="tpReject">거절</button></div>':'')+
  r.players.filter(p=>p.feedback&&(owner||p.user_id===uid())).map(p=>'<div class="tpBlock"><strong>'+esc(p.name)+' · 수정 요청</strong><p>'+esc(p.feedback)+'</p>'+(owner?'<button id="tpRevise'+p.slot+'">타수 수정</button>':'')+'</div>').join('')+
- '<div class="tpActions"><button id="tpHistReturn">목록</button></div>');
+ '<div class="tpActions"><button id="tpHistReturn">목록</button>'+(owner?'<button style="color:#982e24" id="tpDeleteServer">라운딩 삭제</button>':'')+'</div>');
  const back=()=>historyPage(historyOffset,historyMine,historyPending);
+ act('tpDeleteServer',async()=>{if(!owner)return;if(syncing)throw Error('동기화 중입니다. 잠시 후 다시 시도하세요.');if(!confirm(r.course_name+' · '+r.played_on+'\n'+r.players.map(p=>p.name).join(' · ')+'\n\n라운딩을 삭제할까요? 승인한 동반 회원의 개인 기록은 유지됩니다. 삭제는 되돌릴 수 없습니다.'))return;const result=await rpc('round_delete',{round_id:r.id});if(!result?.ok&&!result?.missing)throw Error('삭제 실패');purgeLocal(r.id);await historyPage(0,historyMine,historyPending);note('라운딩을 삭제했습니다.'+(result?.preserved?' 승인 회원 '+result.preserved+'명의 개인 기록을 보존했습니다.':''))});
  act('tpHistReturn',back);act('tpApprove',async()=>{if(confirm('내 스코어를 확정할까요? 승인한 기록은 공동 기록에 반영됩니다.')){await rpc('round_approve',{round_id:r.id});await historyPage();note('승인 완료')}});act('tpReject',async()=>{if(confirm('이 스코어를 거절할까요? 개인 기록에 반영되지 않습니다.')){await rpc('round_reject',{round_id:r.id});await back()}});act('tpCorrection',async()=>{const message=prompt('작성자에게 전달할 수정 내용 (최대 300자)');if(message===null)return;if(!message.trim()||message.length>300)throw Error('수정 내용을 1~300자로 입력하세요.');await rpc('round_correction',{round_id:r.id,message});await back()});
  if(owner)r.players.filter(p=>p.approval==='correction').forEach(p=>act('tpRevise'+p.slot,()=>revise(r,p)));
 }
@@ -198,7 +226,7 @@ function revise(r,p){
 async function swCall(data,onProgress){const reg=await navigator.serviceWorker.register(new URL('sw.js',base),{scope:base.pathname,updateViaCache:'none'});const pending=reg.installing||reg.waiting;if(pending&&pending.state!=='activated'){await new Promise(resolve=>{const done=()=>{if(['activated','redundant'].includes(pending.state))resolve()};pending.addEventListener('statechange',done);setTimeout(resolve,15000);done()})}const ready=await navigator.serviceWorker.ready;
  const worker=reg.active||ready.active;if(!worker)throw Error('서비스 워커가 아직 준비되지 않았습니다.');
  return new Promise((resolve,reject)=>{const ch=new MessageChannel(),timer=setTimeout(()=>{ch.port1.close();reject(Error('응답 시간 초과'))},90000);ch.port1.onmessage=e=>{if(e.data?.progress){onProgress?.(e.data);return}clearTimeout(timer);ch.port1.close();e.data?.error?reject(Error(e.data.error)):resolve(e.data)};worker.postMessage(data,[ch.port2])})}
-async function offlineStatus(){try{if(!navigator.serviceWorker)return;const s=await swCall({type:'status'});offlineBtn.textContent=s.ready?(s.course===course?(s.version==='tp-golf-v2-7'?'✓ 오프라인':'오프라인 갱신'):'오프라인: 다른 코스'):'오프라인 저장';offlineBtn.classList.toggle('tpReady',s.ready&&s.course===course)}catch{offlineBtn.textContent='오프라인 저장'}}
+async function offlineStatus(){try{if(!navigator.serviceWorker)return;const s=await swCall({type:'status'});offlineBtn.textContent=s.ready?(s.course===course?(s.version==='tp-golf-v2-8'?'✓ 오프라인':'오프라인 갱신'):'오프라인: 다른 코스'):'오프라인 저장';offlineBtn.classList.toggle('tpReady',s.ready&&s.course===course)}catch{offlineBtn.textContent='오프라인 저장'}}
 async function offline(){
  show('이 코스를 오프라인으로 저장','<p>'+esc(names[course])+'만 저장합니다. 다른 코스는 온라인으로 다시 접속하고 저장해야 합니다. 저장된 스코어는 삭제되지 않습니다.</p><button id="tpDownload" class="tpPrimary">선택 코스 저장 / 다시 설치</button><p>iPhone: Safari 공유 → 홈 화면에 추가. Android: 브라우저 메뉴 → 앱 설치. 홈 화면에 추가하지 않아도 같은 브라우저에서 저장한 코스를 사용할 수 있으나 브라우저가 데이터를 지우면 다시 저장해야 합니다.</p><button id="tpInstallBtn" '+(!installEvent?'hidden':'')+'>홈 화면에 설치</button>');
  act('tpDownload',async()=>{note('코스 저장 중…');const s=await swCall({type:'download',course},v=>note('저장 중 '+v.progress+' / '+v.total));if(s.ready){note('✓ 오프라인 준비 완료. 비행기 모드에서 확인해 주세요.');await offlineStatus()}});

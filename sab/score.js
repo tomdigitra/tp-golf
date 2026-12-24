@@ -9,8 +9,8 @@ const raw=TP.readRound(scoreKey)
 if(raw){
 const r=JSON.parse(raw)
 if(![1,2,3,4].includes(r.count)||!Number.isInteger(r.hole)||r.hole<0||r.hole>17||typeof r.date!=='string'||r.players.length!==4||!r.players.every(p=>typeof p.name==='string'&&[0,1,2].includes(p.tee)&&p.scores.length===18&&p.scores.every(x=>x===null||Number.isInteger(x)&&x>0&&x<=99)))throw Error()
-if(r.configured===undefined)r.configured=true;r.id??=crypto.randomUUID();round=r;loaded=true;message('저장된 기록을 불러왔습니다.')
-}
+if(r.configured===undefined)r.configured=true;r.id??=crypto.randomUUID();round=r;loaded=true;invalid=false;message('저장된 기록을 불러왔습니다.')
+}else{round=blankRound();loaded=false;invalid=false;message('')}
 }catch{invalid=true;message('저장소를 읽을 수 없습니다. 기존 기록 보호를 위해 저장이 중지되었습니다.',true)}
 }
 function persist(){
@@ -136,6 +136,10 @@ function selectRound(id,date){
  hole=round.hole;render();
  TP.ensureSelf();if(!$('card').open)$('card').showModal();cardTab(TP.roundLocked(round.id)||round.configured?0:2);
 }
+function resetAfterDelete(){
+ round=blankRound();loaded=false;invalid=false;blocked=false;restore();hole=round.hole;render();
+ if($('card').open)cardTab(round.configured?0:2);
+}
 function matrix(){
 const ps=active(),r=[]
 for(let j=0;j<18;j++){
@@ -193,7 +197,7 @@ window.addEventListener('storage',e=>{if((e.key===scoreKey||e.key===scoreKey+'.r
 restore();if(loaded){hole=round.hole;render()}
 TP.mount({
  round:()=>({date:round.date,players:active().map(p=>({...p}))}),
- localRound:()=>structuredClone(round),localList:()=>TP.listRounds(scoreKey),selectRound,
+ localRound:()=>structuredClone(round),localList:()=>TP.listRounds(scoreKey),selectRound,resetAfterDelete,
  setMembers:(ids,members)=>{active().forEach((p,i)=>{p.user_id=ids[i];if(ids[i])p.name=members.find(m=>m.id===ids[i]).name});persist();if($('card').open)cardTab(cardPage)},
  archive:()=>{round.id??=crypto.randomUUID();if(!persist())throw Error('기록을 기기에 저장할 수 없습니다.');return {id:round.id,course:'st-andrews-beach',date:round.date,players:active().map((p,i)=>({user_id:p.user_id||null,name:pname(p,i),tee:['white','red','blue'][p.tee],scores:[...p.scores]}))}},
  clubs:()=>structuredClone(profiles),
